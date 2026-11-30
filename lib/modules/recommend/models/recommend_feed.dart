@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/utils/media_identity_util.dart';
@@ -35,15 +37,27 @@ enum RecommendFeedTab {
   animation('豆瓣热门动漫', [RecommendFeedSource.doubanAnimation]),
   domestic('国产剧集榜', [RecommendFeedSource.doubanDomestic]);
 
-  const RecommendFeedTab(this.label, this._sources);
+  const RecommendFeedTab(this.label, this.sources);
 
   final String label;
-  final List<RecommendFeedSource> _sources;
+  final List<RecommendFeedSource> sources;
 }
 
 typedef FeedPage = ({List<RecommendApiItem> items, bool hasMore});
 typedef FeedPageLoader =
     Future<FeedPage> Function(RecommendFeedSource source, int page);
+typedef FeedSnapshot = ({FeedPage page, bool isFresh});
+
+abstract interface class RecommendFeedStorage {
+  Future<Map<RecommendFeedSource, FeedSnapshot>> read(DateTime now);
+
+  Future<void> write(
+    RecommendFeedSource source,
+    FeedPage page, {
+    required DateTime now,
+    required bool Function() isCurrent,
+  });
+}
 
 typedef _FeedEntry = (RecommendFeedSource, RecommendApiItem);
 typedef _SourceBatch = ({
@@ -55,32 +69,61 @@ typedef _SourceBatch = ({
 });
 
 class RecommendFeed extends ChangeNotifier {
-  RecommendFeed({required FeedPageLoader loadPage, DateTime Function()? now})
-    : _loadPage = loadPage,
-      _now = now ?? DateTime.now;
+  RecommendFeed({
+    required FeedPageLoader loadPage,
+    DateTime Function()? now,
+    RecommendFeedStorage? Function()? storageForSession,
+  }) : _loadPage = loadPage,
+       _storageForSession = storageForSession,
+       _now = now ?? DateTime.now;
 
   // 空页也要推进页码，单次操作最多连续跨过三页。
   static const _emptyPageLimit = 3;
+  static const _cacheReadLimit = Duration(milliseconds: 150);
 
   final FeedPageLoader _loadPage;
   final DateTime Function() _now;
+  final RecommendFeedStorage? Function()? _storageForSession;
   final _tabs = <RecommendFeedTab, _TabState>{};
   final _latestCaches = <RecommendFeedSource, _SourceCache>{};
+  RecommendFeedStorage? _storage;
   bool _disposed = false;
 
-  List<RecommendApiItem> itemsFor(RecommendFeedTab tab) =>
-      _tabs[tab]?.items ?? const [];
+  bool get _isSessionCurrent =>
+      !_disposed &&
+      (_storageForSession == null ||
+          (_storage != null && identical(_storage, _storageForSession())));
 
-  bool loadingFor(RecommendFeedTab tab) => _tabs[tab]?.operation != null;
+  List<RecommendApiItem> itemsFor(RecommendFeedTab tab) =>
+      _isSessionCurrent ? _tabs[tab]?.items ?? const [] : const [];
+
+  bool loadingFor(RecommendFeedTab tab) =>
+      _isSessionCurrent && _tabs[tab]?.operation != null;
 
   bool hasMoreFor(RecommendFeedTab tab) =>
-      _tabs[tab]?.sources.values.any((source) => source.hasMore) ?? true;
+      _isSessionCurrent &&
+      (_tabs[tab]?.sources.values.any((source) => source.hasMore) ?? true);
 
   String? errorFor(RecommendFeedTab tab) {
+    if (!_isSessionCurrent) return '当前帐号无发现内容权限';
     final sources = _tabs[tab]?.sources.values;
     final failed = sources?.where((source) => source.failed).length ?? 0;
     if (failed == 0) return null;
-    return failed == tab._sources.length ? '榜单加载失败，请重试' : '部分榜单加载失败，请重试';
+    return failed == tab.sources.length ? '榜单加载失败，请重试' : '部分榜单加载失败，请重试';
+  }
+
+  void sessionChanged() {
+    if (_syncSession()) notifyListeners();
+  }
+
+  bool _syncSession() {
+    if (_disposed || _storageForSession == null) return false;
+    final storage = _storageForSession();
+    if (identical(storage, _storage)) return false;
+    _storage = storage;
+    _tabs.clear();
+    _latestCaches.clear();
+    return true;
   }
 
   Future<void> ensureLoaded(RecommendFeedTab tab) => _run(tab, initial: true);
@@ -94,11 +137,16 @@ class RecommendFeed extends ChangeNotifier {
     bool initial = false,
     bool refresh = false,
   }) {
-    if (_disposed) return Future.value();
+    final changed = _syncSession();
+    if (!_isSessionCurrent) {
+      if (changed) notifyListeners();
+      return Future.value();
+    }
+    final storage = _storage;
     final state = _tabs.putIfAbsent(
       tab,
       () => _TabState({
-        for (final source in tab._sources)
+        for (final source in tab.sources)
           source: _SourceState(
             _latestCaches.putIfAbsent(source, _SourceCache.new),
           ),
@@ -112,7 +160,9 @@ class RecommendFeed extends ChangeNotifier {
       final source = entry.key;
       final progress = entry.value;
       if (refresh) {
-        final cache = _latestCaches[source] = _SourceCache();
+        final cache = _latestCaches[source] = _SourceCache(
+          forceFirstPage: true,
+        );
         sources[source] = _SourceState(cache, replacing: true);
       } else if (progress.hasMore &&
           (!initial || progress.nextPage == 1 || progress.failed)) {
@@ -122,17 +172,31 @@ class RecommendFeed extends ChangeNotifier {
     if (sources.isEmpty) return Future.value();
 
     late final Future<void> operation;
-    bool isCurrent() => !_disposed && identical(state.operation, operation);
+    bool isCurrent() =>
+        _isSessionCurrent &&
+        identical(_storage, storage) &&
+        identical(state.operation, operation);
     operation =
         Future<void>.microtask(() async {
           if (!isCurrent()) return;
           final today = _now();
+          var rebuilding = refresh;
+          if (!refresh &&
+              storage != null &&
+              sources.values.any(_needsStoredPage)) {
+            final stored = await _readStoredPages(storage, today);
+            if (!isCurrent()) return;
+            if (_restore(state, sources, stored, today)) {
+              rebuilding = true;
+              notifyListeners();
+            }
+          }
           final batches = await Future.wait([
             for (final entry in sources.entries)
-              _read(entry.key, entry.value, today, isCurrent),
+              _read(entry.key, entry.value, today, storage, isCurrent),
           ]);
           if (!isCurrent()) return;
-          _apply(state, sources, batches, refresh: refresh);
+          _apply(state, sources, batches, rebuild: rebuilding);
         }).whenComplete(() {
           if (!isCurrent()) return;
           state.operation = null;
@@ -145,10 +209,93 @@ class RecommendFeed extends ChangeNotifier {
     return operation;
   }
 
+  Future<Map<RecommendFeedSource, FeedSnapshot>> _readStoredPages(
+    RecommendFeedStorage storage,
+    DateTime today,
+  ) async {
+    try {
+      return await storage.read(today).timeout(_cacheReadLimit);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static bool _needsStoredPage(_SourceState progress) =>
+      progress.nextPage == 1 &&
+      !progress.failed &&
+      !progress.replacing &&
+      !progress.cache.firstPageResolved;
+
+  bool _restore(
+    _TabState state,
+    Map<RecommendFeedSource, _SourceState> sources,
+    Map<RecommendFeedSource, FeedSnapshot> stored,
+    DateTime today,
+  ) {
+    final restored = <RecommendFeedSource, List<RecommendApiItem>>{};
+    final adopted = <RecommendFeedSource>[];
+    for (final entry in sources.entries) {
+      final source = entry.key;
+      final progress = entry.value;
+      final snapshot = stored[source];
+      if (snapshot == null || !_needsStoredPage(progress)) continue;
+      final page = snapshot.page;
+      final items = page.items
+          .where((item) => recommendItemIsEligible(source, item, today))
+          .toList();
+      if (page.items.isNotEmpty && items.isEmpty) continue;
+      if (items.isNotEmpty) restored[source] = items;
+      if (snapshot.isFresh && !progress.cache.requestsFirstPage) {
+        progress.cache.seed(source, (items: items, hasMore: page.hasMore));
+        progress.nextPage = 2;
+        progress.hasMore = page.hasMore;
+        adopted.add(source);
+      } else {
+        progress.replacing = items.isNotEmpty;
+      }
+    }
+    sources.removeWhere((source, _) => adopted.contains(source));
+    if (restored.isEmpty) return false;
+    state.entries = [...state.entries, ..._interleave(restored)];
+    state.items = List.unmodifiable(_uniqueItems(state.entries));
+    return true;
+  }
+
+  Future<FeedPage> _loadAndSavePage(
+    _SourceCache cache,
+    RecommendFeedSource source,
+    int page,
+    RecommendFeedStorage? storage,
+  ) async {
+    final data = await _loadPage(source, page);
+    bool canSave() =>
+        _isSessionCurrent &&
+        identical(_storage, storage) &&
+        identical(_latestCaches[source], cache);
+    if (storage != null && page == 1 && canSave()) {
+      unawaited(_savePage(storage, source, data, canSave));
+    }
+    return data;
+  }
+
+  Future<void> _savePage(
+    RecommendFeedStorage storage,
+    RecommendFeedSource source,
+    FeedPage page,
+    bool Function() isCurrent,
+  ) async {
+    try {
+      await storage.write(source, page, now: _now(), isCurrent: isCurrent);
+    } catch (_) {
+      // 推荐请求不依赖本地缓存写入成功。
+    }
+  }
+
   Future<_SourceBatch> _read(
     RecommendFeedSource source,
     _SourceState progress,
     DateTime today,
+    RecommendFeedStorage? storage,
     bool Function() isCurrent,
   ) async {
     var nextPage = progress.nextPage;
@@ -158,14 +305,17 @@ class RecommendFeed extends ChangeNotifier {
     for (var read = 0; read < _emptyPageLimit && hasMore; read++) {
       if (!isCurrent()) break;
       try {
-        final page = await progress.cache.read(source, nextPage, _loadPage);
+        final page = await progress.cache.read(
+          source,
+          nextPage,
+          (source, page) =>
+              _loadAndSavePage(progress.cache, source, page, storage),
+        );
         nextPage++;
         hasMore = page.hasMore;
-        items = source.catalog == 'themoviedb'
-            ? page.items
-                  .where((item) => _withinWindow(source, item, today))
-                  .toList()
-            : page.items;
+        items = page.items
+            .where((item) => recommendItemIsEligible(source, item, today))
+            .toList();
         if (items.isNotEmpty) break;
       } catch (_) {
         failed = true;
@@ -185,7 +335,7 @@ class RecommendFeed extends ChangeNotifier {
     _TabState state,
     Map<RecommendFeedSource, _SourceState> sources,
     List<_SourceBatch> batches, {
-    required bool refresh,
+    required bool rebuild,
   }) {
     final replacements = <RecommendFeedSource>{};
     final incoming = <RecommendFeedSource, List<RecommendApiItem>>{};
@@ -198,12 +348,6 @@ class RecommendFeed extends ChangeNotifier {
         ..failed = batch.failed;
       if (batch.failed ||
           (progress.replacing && batch.items.isEmpty && batch.hasMore)) {
-        if (refresh) {
-          incoming[source] = [
-            for (final (previousSource, item) in state.entries)
-              if (previousSource == source) item,
-          ];
-        }
         continue;
       }
       if (progress.replacing) {
@@ -212,13 +356,24 @@ class RecommendFeed extends ChangeNotifier {
       }
       incoming[source] = batch.items;
     }
-    if (refresh && replacements.isEmpty) return;
-    state.entries = [
-      if (!refresh)
+    if (incoming.isEmpty) return;
+    if (rebuild) {
+      state.entries = _interleave({
+        for (final source in state.sources.keys)
+          source:
+              incoming[source] ??
+              [
+                for (final (previousSource, item) in state.entries)
+                  if (previousSource == source) item,
+              ],
+      }).toList();
+    } else {
+      state.entries = [
         for (final entry in state.entries)
           if (!replacements.contains(entry.$1)) entry,
-      ..._interleave(incoming),
-    ];
+        ..._interleave(incoming),
+      ];
+    }
     state.items = List.unmodifiable(_uniqueItems(state.entries));
   }
 
@@ -250,8 +405,38 @@ class _SourceState {
 }
 
 class _SourceCache {
+  _SourceCache({this.forceFirstPage = false});
+
   // 标签页各自推进页码，复用同一代榜单已缓存或正在请求的页。
   final _pages = <int, Future<FeedPage>>{};
+  final _signatures = <List<_StrongKey>>[];
+  final bool forceFirstPage;
+  bool firstPageResolved = false;
+  bool get requestsFirstPage => forceFirstPage || _pages.containsKey(1);
+
+  void seed(RecommendFeedSource source, FeedPage page) {
+    firstPageResolved = true;
+    _pages[1] = Future.value(_remember(source, page));
+  }
+
+  FeedPage _remember(RecommendFeedSource source, FeedPage page) {
+    if (page.items.isEmpty) return page;
+    final signature = <_StrongKey>[];
+    for (final item in page.items) {
+      final id = _strongKeys(
+        source,
+        item,
+        _mediaType(source, item),
+      ).firstOrNull;
+      if (id == null) return page;
+      signature.add(id);
+    }
+    if (_signatures.any((seen) => listEquals(seen, signature))) {
+      return (items: const [], hasMore: false);
+    }
+    _signatures.add(signature);
+    return page;
+  }
 
   Future<FeedPage> read(
     RecommendFeedSource source,
@@ -260,7 +445,11 @@ class _SourceCache {
   ) {
     return _pages.putIfAbsent(page, () async {
       try {
-        return await Future<FeedPage>.sync(() => loadPage(source, page));
+        final result = await Future<FeedPage>.sync(
+          () => loadPage(source, page),
+        );
+        if (page == 1) firstPageResolved = true;
+        return _remember(source, result);
       } catch (_) {
         _pages.remove(page);
         rethrow;
@@ -320,11 +509,12 @@ int? _year(RecommendApiItem item) {
   return raw != null && _fullYear.hasMatch(raw) ? int.parse(raw) : null;
 }
 
-bool _withinWindow(
+bool recommendItemIsEligible(
   RecommendFeedSource source,
   RecommendApiItem item,
   DateTime today,
 ) {
+  if (source.catalog != 'themoviedb') return true;
   final cutoff = recommendRecentCutoff(today);
   final premiere = _premiere(source, item);
   if (premiere == null) {

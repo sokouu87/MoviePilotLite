@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
+import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/agent/models/agent_cache_models.dart';
 import 'package:moviepilot_mobile/modules/agent/models/agent_models.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
@@ -25,14 +26,41 @@ class AgentLocalCache {
   final Box<String>? _metaBoxOverride;
   final String Function()? _scopeKeyProvider;
 
-  Box<AgentSessionCache> get _sessionBox =>
-      _sessionBoxOverride ?? Get.find<HiveService>().agentSessionCacheBox;
+  Future<({Box<AgentSessionCache> box, String scope})?> get _sessionCache =>
+      _openScopedBox(
+        _sessionBoxOverride,
+        (hive) => hive.openAgentSessionCache(),
+      );
 
-  Box<AgentMessagesCacheEntry> get _messagesBox =>
-      _messagesBoxOverride ?? Get.find<HiveService>().agentMessagesCacheBox;
+  Future<({Box<AgentMessagesCacheEntry> box, String scope})?>
+  get _messagesCache => _openScopedBox(
+    _messagesBoxOverride,
+    (hive) => hive.openAgentMessagesCache(),
+  );
 
-  Box<String> get _metaBox =>
-      _metaBoxOverride ?? Get.find<HiveService>().agentMetaCacheBox;
+  Future<({Box<String> box, String scope})?> get _metaCache =>
+      _openScopedBox(_metaBoxOverride, (hive) => hive.openAgentMetaCache());
+
+  Future<({Box<T> box, String scope})?> _openScopedBox<T>(
+    Box<T>? override,
+    Future<Box<T>> Function(HiveService) open,
+  ) async {
+    final scope = _scopeKey;
+    if (_usesAppScope && scope.isEmpty) return null;
+    try {
+      final box = override ?? await open(Get.find<HiveService>());
+      return (box: box, scope: scope);
+    } catch (error, stackTrace) {
+      if (Get.isRegistered<AppLog>()) {
+        Get.find<AppLog>().handle(
+          error,
+          stackTrace: stackTrace,
+          message: '打开助手本地缓存失败',
+        );
+      }
+      return null;
+    }
+  }
 
   bool get _usesAppScope =>
       _scopeKeyProvider == null && Get.isRegistered<AppService>();
@@ -46,50 +74,52 @@ class AgentLocalCache {
     return raw.trim();
   }
 
-  bool get _canUseCache => !_usesAppScope || _scopeKey.isNotEmpty;
+  String _scopedKey(String key, String scope) =>
+      scope.isEmpty ? key : '$scope$_keySeparator$key';
 
-  String _scopedKey(String key) {
-    final scope = _scopeKey;
-    if (scope.isEmpty) return key;
-    return '$scope$_keySeparator$key';
-  }
-
-  bool _matchesCurrentScope(dynamic key) {
+  bool _matchesScope(dynamic key, String scope) {
     final text = key?.toString() ?? '';
-    final scope = _scopeKey;
     if (scope.isEmpty) return !text.contains(_keySeparator);
     return text.startsWith('$scope$_keySeparator');
   }
 
   Future<List<AgentSession>> loadSessions() async {
-    if (!_canUseCache) return const [];
-    return _sessionBox.keys
-        .where(_matchesCurrentScope)
-        .map(_sessionBox.get)
+    final cache = await _sessionCache;
+    if (cache == null || cache.scope != _scopeKey) return const [];
+    final (:box, :scope) = cache;
+    return box.keys
+        .where((key) => _matchesScope(key, scope))
+        .map(box.get)
         .whereType<AgentSessionCache>()
         .map((item) => item.toModel())
         .toList(growable: false);
   }
 
   Future<void> saveSessions(List<AgentSession> sessions) async {
-    if (!_canUseCache || sessions.isEmpty) return;
+    if (sessions.isEmpty) return;
+    final cache = await _sessionCache;
+    if (cache == null || cache.scope != _scopeKey) return;
+    final (:box, :scope) = cache;
     final keepKeys = <String>{};
     for (final session in sessions) {
-      final key = _scopedKey(session.sessionId);
+      final key = _scopedKey(session.sessionId, scope);
       keepKeys.add(key);
-      await _sessionBox.put(key, AgentSessionCache.fromModel(session));
+      await box.put(key, AgentSessionCache.fromModel(session));
     }
-    final staleKeys = _sessionBox.keys
-        .where(_matchesCurrentScope)
+    final staleKeys = box.keys
+        .where((key) => _matchesScope(key, scope))
         .map((key) => key.toString())
         .where((key) => !keepKeys.contains(key))
         .toList(growable: false);
-    await _sessionBox.deleteAll(staleKeys);
+    await box.deleteAll(staleKeys);
   }
 
   Future<List<AgentChatMessage>> loadMessages(String sessionKey) async {
-    if (!_canUseCache || sessionKey.isEmpty) return const [];
-    final entry = _messagesBox.get(_scopedKey(sessionKey));
+    if (sessionKey.isEmpty) return const [];
+    final cache = await _messagesCache;
+    if (cache == null || cache.scope != _scopeKey) return const [];
+    final (:box, :scope) = cache;
+    final entry = box.get(_scopedKey(sessionKey, scope));
     if (entry == null || entry.messages.isEmpty) return const [];
     return entry.messages.map((item) => item.toModel()).toList(growable: false);
   }
@@ -98,13 +128,16 @@ class AgentLocalCache {
     String sessionKey,
     List<AgentChatMessage> messages,
   ) async {
-    if (!_canUseCache || sessionKey.isEmpty) return;
-    final key = _scopedKey(sessionKey);
+    if (sessionKey.isEmpty) return;
+    final cache = await _messagesCache;
+    if (cache == null || cache.scope != _scopeKey) return;
+    final (:box, :scope) = cache;
+    final key = _scopedKey(sessionKey, scope);
     if (messages.isEmpty) {
-      await _messagesBox.delete(key);
+      await box.delete(key);
       return;
     }
-    await _messagesBox.put(
+    await box.put(
       key,
       AgentMessagesCacheEntry(
         messages: messages
@@ -115,34 +148,41 @@ class AgentLocalCache {
   }
 
   Future<void> migrateMessages(String fromKey, String toKey) async {
-    if (!_canUseCache || fromKey.isEmpty || toKey.isEmpty || fromKey == toKey) {
+    if (fromKey.isEmpty || toKey.isEmpty || fromKey == toKey) {
       return;
     }
-    final scopedFromKey = _scopedKey(fromKey);
-    final scopedToKey = _scopedKey(toKey);
-    final entry = _messagesBox.get(scopedFromKey);
+    final cache = await _messagesCache;
+    if (cache == null || cache.scope != _scopeKey) return;
+    final (:box, :scope) = cache;
+    final scopedFromKey = _scopedKey(fromKey, scope);
+    final scopedToKey = _scopedKey(toKey, scope);
+    final entry = box.get(scopedFromKey);
     if (entry == null) return;
-    await _messagesBox.put(scopedToKey, entry);
-    await _messagesBox.delete(scopedFromKey);
+    await box.put(scopedToKey, entry);
+    await box.delete(scopedFromKey);
   }
 
   Future<void> saveLastSession({
     required String serverSessionId,
     required String clientSessionId,
   }) async {
-    if (!_canUseCache) return;
-    await _metaBox.put(_scopedKey(lastServerSessionKey), serverSessionId);
-    await _metaBox.put(_scopedKey(lastClientSessionKey), clientSessionId);
+    final cache = await _metaCache;
+    if (cache == null || cache.scope != _scopeKey) return;
+    final (:box, :scope) = cache;
+    await box.put(_scopedKey(lastServerSessionKey, scope), serverSessionId);
+    await box.put(_scopedKey(lastClientSessionKey, scope), clientSessionId);
   }
 
   Future<({String serverSessionId, String clientSessionId})?>
   loadLastSession() async {
-    if (!_canUseCache) return null;
-    final serverSessionId = _metaBox.get(_scopedKey(lastServerSessionKey));
+    final cache = await _metaCache;
+    if (cache == null || cache.scope != _scopeKey) return null;
+    final (:box, :scope) = cache;
+    final serverSessionId = box.get(_scopedKey(lastServerSessionKey, scope));
     if (serverSessionId == null || serverSessionId.isEmpty) return null;
     return (
       serverSessionId: serverSessionId,
-      clientSessionId: _metaBox.get(_scopedKey(lastClientSessionKey)) ?? '',
+      clientSessionId: box.get(_scopedKey(lastClientSessionKey, scope)) ?? '',
     );
   }
 }

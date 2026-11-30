@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -37,6 +39,28 @@ class _FakeSubscribeService extends GetxService implements SubscribeService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _CachedFirstPages implements RecommendFeedStorage {
+  @override
+  Future<Map<RecommendFeedSource, FeedSnapshot>> read(DateTime now) async => {
+    for (final source in RecommendFeedTab.combined.sources)
+      source: (
+        page: (
+          items: [for (var rank = 1; rank <= 3; rank++) _item(source, 1, rank)],
+          hasMore: source == RecommendFeedSource.doubanMovies,
+        ),
+        isFresh: true,
+      ),
+  };
+
+  @override
+  Future<void> write(
+    RecommendFeedSource source,
+    FeedPage page, {
+    required DateTime now,
+    required bool Function() isCurrent,
+  }) async {}
+}
+
 RecommendApiItem _item(RecommendFeedSource source, int page, int rank) =>
     RecommendApiItem(
       title: '${source.name} $page-$rank',
@@ -60,13 +84,20 @@ Future<void> _mount(
   double width = 390,
   double textScale = 1,
   void Function(Map<String, String?>)? onDetail,
+  Widget Function(Widget)? wrapHome,
+  RecommendFeedStorage? storage,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = Size(width, 844);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final feed = RecommendFeed(loadPage: loadPage, now: () => DateTime(2026, 11));
+  final feed = RecommendFeed(
+    loadPage: loadPage,
+    now: () => DateTime(2026, 11),
+    storageForSession: storage == null ? null : () => storage,
+  );
   addTearDown(feed.dispose);
+  final page = RecommendPage(feed: feed, scrollController: scrollController);
   await tester.pumpWidget(
     GetMaterialApp(
       builder: (context, child) => MediaQuery(
@@ -75,7 +106,7 @@ Future<void> _mount(
         ).copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
-      home: RecommendPage(feed: feed, scrollController: scrollController),
+      home: wrapHome?.call(page) ?? page,
       getPages: [
         GetPage(
           name: '/media-detail',
@@ -220,6 +251,204 @@ void main() {
     expect(find.text('搜索').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('满屏只在接近底部时自动续页，到底后不再请求', (tester) async {
+    const pagingSource = RecommendFeedSource.doubanMovies;
+    final requested = <int>[];
+    await _mount(
+      tester,
+      loadPage: (source, page) async {
+        if (source == pagingSource) requested.add(page);
+        return (
+          items: [
+            for (var rank = 1; rank <= 6; rank++) _item(source, page, rank),
+          ],
+          hasMore: source == pagingSource && page < 3,
+        );
+      },
+    );
+
+    expect(requested, [1]);
+    await tester.drag(_wall, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(requested, [1]);
+
+    await tester.drag(_wall, const Offset(0, -6000));
+    await tester.pumpAndSettle();
+    expect(requested, [1, 2]);
+    await tester.drag(_wall, const Offset(0, -1600));
+    await tester.pumpAndSettle();
+    expect(requested, [1, 2, 3]);
+    await tester.drag(_wall, const Offset(0, -1600));
+    await tester.pumpAndSettle();
+    expect(requested, [1, 2, 3]);
+    expect(find.text('已到底').hitTestable(), findsOneWidget);
+    expect(find.text('加载更多'), findsNothing);
+  });
+
+  testWidgets('宽屏短页自动补足视口，填满后停止自动预取', (tester) async {
+    const pagingSource = RecommendFeedSource.doubanMovies;
+    final requested = <int>[];
+    await _mount(
+      tester,
+      width: 1024,
+      loadPage: (source, page) async {
+        if (source == pagingSource) requested.add(page);
+        return (
+          items: [
+            for (var rank = 1; rank <= (page == 1 ? 1 : 4); rank++)
+              _item(source, page, rank),
+          ],
+          hasMore: source == pagingSource,
+        );
+      },
+    );
+
+    expect(requested, [1, 2, 3]);
+    expect(find.text('doubanMovies 3-1'), findsOneWidget);
+    expect(find.text('加载更多'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    expect(requested, [1, 2, 3]);
+  });
+
+  testWidgets('新鲜首屏缓存已占满视口时，打开页面不请求榜单', (tester) async {
+    final requested = <(RecommendFeedSource, int)>[];
+    await _mount(
+      tester,
+      storage: _CachedFirstPages(),
+      loadPage: (source, page) {
+        requested.add((source, page));
+        return _stablePage(source, page);
+      },
+    );
+
+    expect(find.text('doubanMovies 1-1').hitTestable(), findsOneWidget);
+    expect(requested, isEmpty);
+    await tester.drag(_wall, const Offset(0, -1800));
+    await tester.pumpAndSettle();
+    expect(requested, [(RecommendFeedSource.doubanMovies, 2)]);
+  });
+
+  testWidgets('墙顶下拉刷新，重新读取各榜单第一页', (tester) async {
+    final requested = <(RecommendFeedSource, int)>[];
+    await _mount(
+      tester,
+      loadPage: (source, page) {
+        requested.add((source, page));
+        return _stablePage(source, page);
+      },
+    );
+
+    final firstPages = [
+      for (final source in RecommendFeedTab.combined.sources) (source, 1),
+    ];
+    expect(requested, unorderedEquals(firstPages));
+    await tester.drag(_wall, const Offset(0, 350));
+    await tester.pumpAndSettle();
+    expect(requested.skip(firstPages.length), unorderedEquals(firstPages));
+  });
+
+  testWidgets('多页筛选为空时限制自动连读，再次上滑从后续页继续', (tester) async {
+    final requested = <int>[];
+    await _mount(
+      tester,
+      loadPage: (source, page) async {
+        if (source != RecommendFeedSource.tmdbMovies) {
+          return (items: const <RecommendApiItem>[], hasMore: false);
+        }
+        requested.add(page);
+        return (
+          items: [_item(source, page, 1).copyWith(year: '2020')],
+          hasMore: true,
+        );
+      },
+    );
+
+    final pausedAt = requested.length;
+    expect(pausedAt, inInclusiveRange(4, 9));
+    expect(find.text('上滑继续浏览'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(requested, hasLength(pausedAt));
+
+    await tester.drag(_wall, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(requested.length, inInclusiveRange(pausedAt + 1, pausedAt + 6));
+    expect(requested, List.generate(requested.length, (index) => index + 1));
+    expect(find.text('上滑继续浏览'), findsOneWidget);
+    expect(find.text('加载更多'), findsNothing);
+  });
+
+  testWidgets('源端重复回传同一组海报时，未填满视口也结束自动请求', (tester) async {
+    const pagingSource = RecommendFeedSource.doubanMovies;
+    final requested = <int>[];
+    await _mount(
+      tester,
+      loadPage: (source, page) async {
+        if (source != pagingSource) {
+          return (items: const <RecommendApiItem>[], hasMore: false);
+        }
+        requested.add(page);
+        return (items: [_item(source, 1, 1)], hasMore: true);
+      },
+    );
+
+    expect(_cards, findsOneWidget);
+    final boundedRequests = requested.length;
+    expect(boundedRequests, inInclusiveRange(2, 7));
+    await tester.pump(const Duration(seconds: 5));
+    expect(requested, hasLength(boundedRequests));
+    expect(find.text('加载更多'), findsNothing);
+  });
+
+  testWidgets('离开推荐主入口时停止后台续页，返回后可继续滑动', (tester) async {
+    const pagingSource = RecommendFeedSource.doubanMovies;
+    final requested = <int>[];
+    final pageTwo = Completer<FeedPage>();
+    final index = ValueNotifier(0);
+    addTearDown(index.dispose);
+    await _mount(
+      tester,
+      wrapHome: (page) => ValueListenableBuilder(
+        valueListenable: index,
+        builder: (context, active, child) => IndexedStack(
+          index: active,
+          children: [
+            child!,
+            const Scaffold(body: Text('其他入口')),
+          ],
+        ),
+        child: page,
+      ),
+      loadPage: (source, page) async {
+        if (source == pagingSource) {
+          requested.add(page);
+          if (page == 2) return pageTwo.future;
+        }
+        return (
+          items: [
+            for (var rank = 1; rank <= 3; rank++) _item(source, page, rank),
+          ],
+          hasMore: source == pagingSource && page < 3,
+        );
+      },
+    );
+
+    await tester.drag(_wall, const Offset(0, -2400));
+    await tester.pump();
+    expect(requested, [1, 2]);
+    index.value = 1;
+    await tester.pump();
+    pageTwo.complete((items: [_item(pagingSource, 2, 1)], hasMore: true));
+    await tester.pumpAndSettle();
+    expect(requested, [1, 2]);
+
+    index.value = 0;
+    await tester.pumpAndSettle();
+    expect(requested, [1, 2]);
+    await tester.drag(_wall, const Offset(0, -480));
+    await tester.pumpAndSettle();
+    expect(requested, [1, 2, 3]);
+  });
+
   testWidgets('下滑分页部分失败时保留海报，并可重试失败的页', (tester) async {
     const first = RecommendFeedSource.doubanMovies;
     const failing = RecommendFeedSource.tmdbMovies;
@@ -256,6 +485,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('部分榜单加载失败，请重试').hitTestable(), findsOneWidget);
+    expect(requested, hasLength(6));
+    expect(find.text('加载更多'), findsNothing);
 
     shouldFail = false;
     await tester.tap(retry);

@@ -244,7 +244,7 @@ void main() {
       seen.add(page);
       if (page < 4) {
         return _page([
-          const RecommendApiItem(title: '过期电影', year: '1990'),
+          RecommendApiItem(title: '过期电影 $page', year: '1990'),
         ], hasMore: true);
       }
       return _page([const RecommendApiItem(title: '新片', year: '2026')]);
@@ -385,5 +385,42 @@ void main() {
     await feed.ensureLoaded(_movies);
     expect(_titles(feed, _movies), ['doubanMovies', 'tmdbMovies']);
     expect(feed.errorFor(_movies), isNull);
+  });
+
+  test('同一来源返回相同顺序的整页时停止该来源，其他来源继续分页', () async {
+    final calls = <(RecommendFeedSource, int)>[];
+    final feed = _feed((source, page) async {
+      calls.add((source, page));
+      if (source == _doubanMovies) {
+        return _page([
+          RecommendApiItem(title: '同 ID 的影片 $page', douban_id: '1'),
+          const RecommendApiItem(title: '同一页的另一影片', douban_id: '2'),
+        ], hasMore: true);
+      }
+      return _page([
+        RecommendApiItem(title: '新片 $page', year: '2026', tmdb_id: '$page'),
+      ], hasMore: page < 3);
+    });
+    await feed.ensureLoaded(_movies);
+    await feed.loadMore(_movies);
+    await feed.loadMore(_movies);
+    expect(
+      calls,
+      unorderedEquals([
+        (_doubanMovies, 1),
+        (_tmdbMovies, 1),
+        (_doubanMovies, 2),
+        (_tmdbMovies, 2),
+        (_tmdbMovies, 3),
+      ]),
+    );
+    expect(feed.hasMoreFor(_movies), isFalse);
+    expect(_titles(feed, _movies), [
+      '同 ID 的影片 1',
+      '新片 1',
+      '同一页的另一影片',
+      '新片 2',
+      '新片 3',
+    ]);
   });
 }

@@ -9,6 +9,7 @@ import 'package:moviepilot_mobile/modules/login/repositories/auth_repository.dar
 import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_api_item_ext.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_feed.dart';
+import 'package:moviepilot_mobile/modules/recommend/services/recommend_feed_cache.dart';
 import 'package:moviepilot_mobile/modules/search/services/search_keyword_hints_service.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
@@ -62,6 +63,9 @@ const Map<String, String> _subCategoryKeyMap = <String, String>{
   '豆瓣国产剧集榜': 'douban_tv_weekly_chinese',
   '豆瓣全球剧集榜': 'douban_tv_weekly_global',
 };
+
+typedef _FeedSession = ({String server, int userId, String token});
+typedef _CookieSession = ({String? server, String? token});
 
 enum RecommendCategory {
   all('全部', _allSubCategories),
@@ -200,7 +204,14 @@ class RecommendController extends GetxController {
   final errorByKey = <String, String?>{}.obs;
 
   final subscribeService = Get.put(SubscribeService());
-  late final feed = RecommendFeed(loadPage: _loadFeedPage);
+  late final feed = RecommendFeed(
+    loadPage: _loadFeedPage,
+    storageForSession: _activeFeedStorage,
+  );
+  _FeedSession? _feedSession;
+  int? _feedSessionRevision;
+  RecommendFeedCache? _feedStorage;
+  Worker? _feedSessionWorker;
   Future<void>? _browseInit;
 
   Future<void> _requestQueue = Future.value();
@@ -210,6 +221,7 @@ class RecommendController extends GetxController {
   /// 进行中的 Cookie 刷新。冷启动时多个分区会并发触发刷新，
   /// 共享同一个 Future，所有调用方都等到刷新真正完成再发请求。
   Future<void>? _cookieRefresh;
+  _CookieSession? _cookieSession;
 
   List<RecommendCategory> get visibleCategories => _visibleCategories;
 
@@ -227,21 +239,62 @@ class RecommendController extends GetxController {
   Future<void> ensureBrowseLoaded() => _browseInit ??= _initLocalConfig();
 
   @override
+  void onInit() {
+    super.onInit();
+    _feedSessionWorker = ever(
+      _appService.recommendSessionRevision,
+      (_) => feed.sessionChanged(),
+    );
+  }
+
+  @override
   void onClose() {
+    _feedSessionWorker?.dispose();
     feed.dispose();
     super.onClose();
   }
 
+  _FeedSession? _currentFeedSession() {
+    if (isClosed) return null;
+    final revision = _appService.recommendSessionRevision.value;
+    if (_feedSessionRevision == revision) return _feedSession;
+    _feedSessionRevision = revision;
+    final login = _appService.loginResponse;
+    final server = RecommendFeedCache.normalizeServer(_appService.baseUrl);
+    final session =
+        login != null && server != null && _appService.hasRecommendSession
+        ? (server: server, userId: login.userId, token: login.accessToken)
+        : null;
+    _feedSession = session;
+    _feedStorage = session == null
+        ? null
+        : RecommendFeedCache(server: session.server, userId: session.userId);
+    return session;
+  }
+
+  RecommendFeedCache? _activeFeedStorage() =>
+      _currentFeedSession() == null ? null : _feedStorage;
+
   Future<FeedPage> _loadFeedPage(RecommendFeedSource source, int page) async {
-    if (!_appService.canDiscovery) {
-      throw StateError('当前帐号无发现内容权限');
+    final session = _currentFeedSession();
+    if (session == null) throw StateError('当前帐号无发现内容权限');
+    final revision = _feedSessionRevision;
+    void checkSession() {
+      if (_currentFeedSession() != session ||
+          _feedSessionRevision != revision) {
+        throw StateError('当前会话已变更');
+      }
     }
+
     if (page == 1 && source.catalog == 'douban') {
       await ensureUserCookieRefreshed().timeout(const Duration(seconds: 20));
+      checkSession();
     }
     final cutoff = recommendRecentCutoff(DateTime.now());
+    final endpoint = RecommendSource.resolveApiPath(source.apiKey);
     final response = await _apiClient.get<dynamic>(
-      RecommendSource.resolveApiPath(source.apiKey),
+      '${session.server}$endpoint',
+      token: session.token,
       queryParameters: {
         'page': page,
         if (source.catalog == 'douban') 'count': 20,
@@ -251,9 +304,19 @@ class RecommendController extends GetxController {
         },
       },
       timeout: 20,
+      // 旧请求返回未授权时也不能清掉新会话。
+      skipUnauthorizedHandling: true,
       skipV3EnvelopeUnwrap: true,
     );
+    checkSession();
     if (response.statusCode != 200) {
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        _apiClient.handleSessionAuthorization(
+          response,
+          server: session.server,
+          accessToken: session.token,
+        );
+      }
       throw ApiHttpException(response.statusCode ?? 0, '获取推荐榜单失败');
     }
     final payload = _decodePayload(response.data);
@@ -290,21 +353,25 @@ class RecommendController extends GetxController {
   /// 确保用户 Cookie 已就绪。并发调用方共享同一次刷新并一起等待它完成——
   /// 豆瓣等来源不带 Cookie 时服务端会返回空列表，所以首个请求就必须带上。
   Future<void> ensureUserCookieRefreshed() {
-    final pending = _cookieRefresh;
-    if (pending != null) return pending;
-    final future = _refreshUserCookie().whenComplete(() {
-      _cookieRefresh = null;
-    });
-    _cookieRefresh = future;
-    return future;
-  }
-
-  Future<void> _refreshUserCookie() async {
     final server = _appService.baseUrl ?? _apiClient.baseUrl;
     final token =
         _appService.loginResponse?.accessToken ??
         _appService.latestLoginProfileAccessToken ??
         _apiClient.token;
+    final session = (server: server, token: token);
+    final pending = _cookieRefresh;
+    if (pending != null && _cookieSession == session) return pending;
+    late final Future<void> future;
+    future = _refreshUserCookie(session).whenComplete(() {
+      if (identical(_cookieRefresh, future)) _cookieRefresh = null;
+    });
+    _cookieSession = session;
+    _cookieRefresh = future;
+    return future;
+  }
+
+  Future<void> _refreshUserCookie(_CookieSession session) async {
+    final (server: server, token: token) = session;
     if (server == null || server.isEmpty || token == null || token.isEmpty) {
       return;
     }

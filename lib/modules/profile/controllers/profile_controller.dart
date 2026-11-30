@@ -162,9 +162,14 @@ class ProfileController extends GetxController {
     }
 
     // 清空内存中的登录信息
+    final server = _appService.baseUrl;
+    _apiClient.setToken('');
     _appService.clearBaseUrl();
     _appService.clearCookie();
     _appService.clearLoginState();
+    if (server != null) {
+      await _apiClient.clearSessionCookies(server: server);
+    }
     await _iosSharedSessionService.clearSession();
     if (Get.isRegistered<SiteController>()) {
       Get.delete<SiteController>(force: true);

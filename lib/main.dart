@@ -14,11 +14,12 @@ import 'package:moviepilot_mobile/widgets/agent_floating_entry.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  final binding = WidgetsFlutterBinding.ensureInitialized();
   await bootstrapApp();
   runApp(const MyApp());
-  // 非关键路径的初始化移到首帧之后，避免阻塞启动
-  unawaited(postLaunchInit());
+  unawaited(
+    binding.waitUntilFirstFrameRasterized.then((_) => postLaunchInit()),
+  );
 }
 
 class MyApp extends StatelessWidget {
@@ -26,7 +27,6 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    WidgetsFlutterBinding.ensureInitialized();
     final talker = Get.find<AppLog>();
     final appService = Get.find<AppService>();
     final routeObserver = TalkerRouteObserver(talker.talker);
@@ -34,6 +34,7 @@ class MyApp extends StatelessWidget {
       final primary = appService.primaryColor.value;
       return GetMaterialApp(
         title: 'MoviePilot',
+        debugShowCheckedModeBanner: false,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         themeMode: appService.themeMode.value,

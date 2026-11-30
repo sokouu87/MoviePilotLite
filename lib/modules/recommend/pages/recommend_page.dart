@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
-import 'package:moviepilot_mobile/widgets/load_more_footer.dart';
 
 import '../controllers/recommend_api_item_ext.dart';
 import '../controllers/recommend_controller.dart';
@@ -31,14 +31,15 @@ class _RecommendPageState extends State<RecommendPage>
   static const _posterAspectRatio = 2 / 3;
   static const _tabFontSize = 13.0;
   static const _tabBarPadding = 8.0;
+  static const _prefetchExtent = 280.0;
 
   final _wallStorage = PageStorageBucket();
   final _localScrollController = ScrollController();
-  final _activatedTabs = <RecommendFeedTab>{};
+  final _pagination = <RecommendFeedTab, _WallPagination>{};
   late final TabController _tabsController;
   late RecommendFeed _feed;
   RecommendFeedTab _tab = RecommendFeedTab.combined;
-  bool _paginationScheduled = false;
+  bool _visible = false;
 
   ScrollController get _wallController =>
       widget.scrollController ?? _localScrollController;
@@ -56,9 +57,17 @@ class _RecommendPageState extends State<RecommendPage>
     super.didUpdateWidget(oldWidget);
     if (widget.feed != oldWidget.feed) {
       _feed = widget.feed ?? Get.find<RecommendController>().feed;
-      _activatedTabs.clear();
+      _pagination.clear();
       _activateTab(_tab);
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible =
+        Visibility.of(context) && (ModalRoute.isCurrentOf(context) ?? true);
+    if (!_visible) _pagination[_tab]!.approachingEnd = false;
   }
 
   @override
@@ -69,9 +78,9 @@ class _RecommendPageState extends State<RecommendPage>
   }
 
   void _activateTab(RecommendFeedTab tab) {
-    if (_activatedTabs.add(tab)) {
-      unawaited(_feed.ensureLoaded(tab));
-    }
+    if (_pagination.containsKey(tab)) return;
+    _pagination[tab] = _WallPagination();
+    unawaited(_feed.ensureLoaded(tab));
   }
 
   void _selectTab(int index) {
@@ -82,38 +91,95 @@ class _RecommendPageState extends State<RecommendPage>
       // 惯性滚动期间切换也要保存，常规滚动只在结束时写入 PageStorage。
       _wallStorage.writeState(position.context.storageContext, position.pixels);
     }
+    _pagination[_tab]!.approachingEnd = false;
     setState(() => _tab = tab);
     _activateTab(tab);
   }
 
   bool _onWallScroll(RecommendFeedTab tab, ScrollNotification notification) {
-    if (notification.depth != 0 ||
-        notification is! ScrollUpdateNotification ||
-        (notification.scrollDelta ?? 0) <= 0 ||
-        notification.metrics.outOfRange ||
-        notification.metrics.extentAfter > 280 ||
-        _paginationScheduled ||
-        !_canLoadMore(tab)) {
-      return false;
-    }
-
-    final feed = _feed;
-    _paginationScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _paginationScheduled = false;
-      if (mounted && identical(_feed, feed) && _canLoadMore(tab)) {
-        unawaited(feed.loadMore(tab));
+    if (notification.depth != 0 || tab != _tab || !_visible) return false;
+    final paging = _pagination[tab]!;
+    if (notification is UserScrollNotification) {
+      if (notification.direction == ScrollDirection.reverse) {
+        paging.unchangedBatches = 0;
+      } else if (notification.direction == ScrollDirection.forward) {
+        paging.approachingEnd = false;
       }
-    });
+    }
+    final delta = switch (notification) {
+      ScrollUpdateNotification(:final scrollDelta) => scrollDelta ?? 0,
+      OverscrollNotification(:final overscroll) => overscroll,
+      _ => 0,
+    };
+    if (delta > 0 && notification.metrics.extentAfter <= _prefetchExtent) {
+      paging.approachingEnd = true;
+      _schedulePagination(tab, paging);
+    }
     return false;
   }
 
-  bool _canLoadMore(RecommendFeedTab tab) =>
+  void _schedulePagination(
+    RecommendFeedTab tab,
+    _WallPagination paging, {
+    bool underfilled = false,
+  }) {
+    if ((!underfilled && !paging.approachingEnd) ||
+        paging.scheduled ||
+        !_canLoadMore(tab, paging)) {
+      return;
+    }
+    final feed = _feed;
+    paging.scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      paging.scheduled = false;
+      if (!mounted || !identical(_feed, feed) || !_canLoadMore(tab, paging)) {
+        return;
+      }
+      if (!underfilled &&
+          (!paging.approachingEnd ||
+              !_wallController.hasClients ||
+              _wallController.position.extentAfter > _prefetchExtent)) {
+        paging.approachingEnd = false;
+        return;
+      }
+      unawaited(_loadNextPage(tab, paging));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  bool _canLoadMore(RecommendFeedTab tab, _WallPagination paging) =>
+      _visible &&
       tab == _tab &&
-      _feed.itemsFor(tab).isNotEmpty &&
+      !paging.paused &&
       _feed.hasMoreFor(tab) &&
       !_feed.loadingFor(tab) &&
       _feed.errorFor(tab) == null;
+
+  Future<void> _loadNextPage(
+    RecommendFeedTab tab,
+    _WallPagination paging,
+  ) async {
+    final feed = _feed;
+    if (feed.loadingFor(tab)) return;
+    final generation = paging.generation;
+    final lengthBefore = feed.itemsFor(tab).length;
+    await feed.loadMore(tab);
+    if (!mounted ||
+        !identical(feed, _feed) ||
+        generation != paging.generation) {
+      return;
+    }
+    paging.unchangedBatches = feed.itemsFor(tab).length > lengthBefore
+        ? 0
+        : paging.unchangedBatches + 1;
+  }
+
+  Future<void> _refresh(RecommendFeedTab tab, _WallPagination paging) {
+    paging.generation++;
+    paging.unchangedBatches = 0;
+    paging.approachingEnd = false;
+    return _feed.refresh(tab);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -201,6 +267,7 @@ class _RecommendPageState extends State<RecommendPage>
   };
 
   Widget _buildWall(BuildContext context, RecommendFeedTab tab) {
+    final paging = _pagination[tab]!;
     final items = _feed.itemsFor(tab);
     final loading = _feed.loadingFor(tab);
     final error = _feed.errorFor(tab);
@@ -217,10 +284,27 @@ class _RecommendPageState extends State<RecommendPage>
         final sidePadding = width < _tabletWidth ? 12.0 : 20.0;
         final cardWidth =
             (width - 2 * sidePadding - (columns - 1) * _gridSpacing) / columns;
+        final cardHeight = cardWidth / _posterAspectRatio;
+        final rows = (items.length + columns - 1) ~/ columns;
+        final gridHeight =
+            rows * cardHeight + math.max(0, rows - 1) * _gridSpacing;
+        // 用海报高度判断首屏是否占满，底栏避让和状态提示不计入。
+        _schedulePagination(
+          tab,
+          paging,
+          underfilled: gridHeight + 12 < constraints.maxHeight,
+        );
+
+        final retry = hasMore
+            ? () {
+                paging.unchangedBatches = 0;
+                unawaited(_loadNextPage(tab, paging));
+              }
+            : () => _refresh(tab, paging);
 
         return RefreshIndicator.adaptive(
           key: ValueKey(tab),
-          onRefresh: () => _feed.refresh(tab),
+          onRefresh: () => _refresh(tab, paging),
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) => _onWallScroll(tab, notification),
             child: CustomScrollView(
@@ -243,20 +327,9 @@ class _RecommendPageState extends State<RecommendPage>
                         child: loading
                             ? const CircularProgressIndicator.adaptive()
                             : error != null
-                            ? _RetryNotice(
-                                message: error,
-                                onRetry: () => _feed.refresh(tab),
-                              )
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Text('暂无推荐内容'),
-                                  if (hasMore)
-                                    TextButton(
-                                      onPressed: () => _feed.loadMore(tab),
-                                      child: const Text('加载更多'),
-                                    ),
-                                ],
+                            ? _RetryNotice(message: error, onRetry: retry)
+                            : Text(
+                                hasMore && paging.paused ? '上滑继续浏览' : '暂无推荐内容',
                               ),
                       ),
                     ),
@@ -289,7 +362,7 @@ class _RecommendPageState extends State<RecommendPage>
                         }
                         return RecommendItemCard(
                           item: item,
-                          cardHeight: cardWidth / _posterAspectRatio,
+                          cardHeight: cardHeight,
                           cardRadius: 14,
                           onTap: () => _openDetail(item),
                         );
@@ -304,18 +377,27 @@ class _RecommendPageState extends State<RecommendPage>
                       bottomInset + 12,
                     ),
                     sliver: SliverToBoxAdapter(
-                      child: !loading && error != null
-                          ? _RetryNotice(
-                              message: error,
-                              onRetry: () => hasMore
-                                  ? _feed.loadMore(tab)
-                                  : _feed.refresh(tab),
-                            )
-                          : LoadMoreFooter(
-                              hasMore: hasMore,
-                              isLoading: loading,
-                              onLoadMore: () => _feed.loadMore(tab),
-                            ),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: loading
+                            ? const Center(
+                                child: SizedBox.square(
+                                  dimension: 22,
+                                  child: CircularProgressIndicator.adaptive(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : error != null
+                            ? _RetryNotice(message: error, onRetry: retry)
+                            : !hasMore || paging.paused
+                            ? Text(
+                                hasMore ? '上滑继续浏览' : '已到底',
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                     ),
                   ),
                 ],
@@ -349,6 +431,16 @@ class _RecommendPageState extends State<RecommendPage>
       },
     );
   }
+}
+
+class _WallPagination {
+  int generation = 0;
+  int unchangedBatches = 0;
+  bool approachingEnd = false;
+  bool scheduled = false;
+
+  // 筛选和去重后连续没有新海报时，等用户下一次前向滚动再读取。
+  bool get paused => unchangedBatches >= 2;
 }
 
 class _RetryNotice extends StatelessWidget {

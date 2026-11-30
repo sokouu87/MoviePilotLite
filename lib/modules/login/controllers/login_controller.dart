@@ -5,6 +5,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 import 'package:altman_totp/services/totp_service.dart';
 import 'package:moviepilot_mobile/utils/image_util.dart';
+import 'package:moviepilot_mobile/modules/recommend/services/recommend_feed_cache.dart';
+import 'package:moviepilot_mobile/services/app_service.dart';
 import '../../../utils/toast_util.dart';
 import '../models/login_profile.dart';
 import '../repositories/auth_repository.dart';
@@ -66,7 +68,6 @@ class LoginController extends GetxController {
   @override
   void onInit() {
     _totpService.load();
-    _loadSavedWallpapers();
     unawaited(_bootstrapSavedSession());
     serverController.addListener(_autofillTotpIfMatched);
     usernameController.addListener(_autofillTotpIfMatched);
@@ -172,6 +173,7 @@ class LoginController extends GetxController {
     mfaRequired.value = false;
     mfaMethods.clear();
     step.value = 1;
+    unawaited(_loadSavedWallpapers());
   }
 
   /// 连接失败后由用户手动重试自动登录
@@ -181,44 +183,64 @@ class LoginController extends GetxController {
   }
 
   Future<void> _bootstrapSavedSession() async {
-    await _loadProfiles();
-    await _restoreLocalSessionIfAvailable();
+    final saved = await _repository.getProfilesAsync();
+    profiles.assignAll(saved);
+    if (await _restoreLocalSessionIfAvailable()) return;
+    await _loadSavedWallpapers();
+    _applyProfilesList(saved);
   }
 
-  Future<void> _restoreLocalSessionIfAvailable() async {
-    if (profiles.isEmpty) return;
+  Future<bool> _restoreLocalSessionIfAvailable() async {
+    if (profiles.isEmpty) return false;
 
     final latestProfile = profiles.first;
-    if (latestProfile.accessToken.isEmpty) return;
+    if (latestProfile.accessToken.trim().isEmpty) return false;
 
     isAutoLogin.value = true;
     try {
-      // 进入主页前先用短超时探测服务器连通性，避免连不上时在主页挂 2 分钟。
-      final reachable = await _repository.probeServerConnectivity(
-        server: latestProfile.server,
-        accessToken: latestProfile.accessToken,
-      );
-      if (!reachable) {
+      final lastIndex = await _loadLastTabIndex();
+      // 推荐可以直接从这个账号的本地榜单恢复；其他页面仍沿用连接失败重试。
+      final canShowCachedWall =
+          lastIndex == kRecommendTabIndex &&
+          Get.find<AppService>().profileCanDiscover(latestProfile) &&
+          await RecommendFeedCache.hasUsableFirstPage(
+            server: latestProfile.server,
+            userId: latestProfile.userId,
+          ).timeout(const Duration(milliseconds: 200), onTimeout: () => false);
+      if (!canShowCachedWall &&
+          !await _repository.probeServerConnectivity(
+            server: latestProfile.server,
+            accessToken: latestProfile.accessToken,
+          )) {
         _talker.warning('启动连接服务器失败: ${latestProfile.server}');
-        isAutoLogin.value = false;
         connectFailed.value = true;
-        return;
+        return false;
       }
 
       _repository.restoreLocalSession(profile: latestProfile);
       _talker.info('已恢复本地登录态');
 
-      final lastIndex = await _loadLastTabIndex();
+      _stopWallpaperTimer();
       if (lastIndex != null) {
         Get.offAllNamed('/main', arguments: {'initialIndex': lastIndex});
       } else {
         Get.offAllNamed('/main');
       }
-      imageUtil.loadGlobalCachedConfig();
-      isAutoLogin.value = false;
+      unawaited(_loadImageConfig());
+      return true;
     } catch (e) {
       _talker.warning('恢复本地登录态失败: $e');
+      return false;
+    } finally {
       isAutoLogin.value = false;
+    }
+  }
+
+  Future<void> _loadImageConfig() async {
+    try {
+      await imageUtil.loadGlobalCachedConfig();
+    } catch (e) {
+      _talker.warning('后台更新图片配置失败: $e');
     }
   }
 
@@ -328,7 +350,7 @@ class LoginController extends GetxController {
         otpPassword: otpPassword,
       );
       await _saveWallpapers();
-      imageUtil.loadGlobalCachedConfig();
+      unawaited(_loadImageConfig());
       await _loadProfiles();
       ToastUtil.success(
         '已保存账号信息',
@@ -337,6 +359,7 @@ class LoginController extends GetxController {
       );
       // 跳转到 Dashboard
       final lastIndex = await _loadLastTabIndex();
+      _stopWallpaperTimer();
       if (lastIndex != null) {
         Get.offAllNamed('/main', arguments: {'initialIndex': lastIndex});
       } else {

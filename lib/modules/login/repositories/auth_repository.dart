@@ -371,9 +371,9 @@ class AuthRepository extends GetxService {
     }
 
     // Cookie 与 baseUrl 都是会话的一部分，切换前必须一并清理旧会话。
-    await _api.clearSessionCookies();
     _api.setToken('');
     _appService.clearCookie();
+    await _api.clearSessionCookies();
     _serverApiVersionService.reset();
     _appService.restoreSessionFromProfile(profile);
     _api.setBaseUrl(normalizedServer);
@@ -425,14 +425,32 @@ class AuthRepository extends GetxService {
   }) async {
     try {
       final normalizedServer = _normalizeServer(server);
-      _api.setBaseUrl(normalizedServer);
-      _api.setToken(accessToken);
+      bool isCurrent() =>
+          _normalizeServer(_api.baseUrl ?? '') == normalizedServer &&
+          _api.token == accessToken;
+      if (!isCurrent()) return null;
 
       _talker.info('开始获取用户全局配置: $normalizedServer');
       final response = await _api.get<Map<String, dynamic>>(
-        '/api/v1/system/global/user',
+        '$normalizedServer/api/v1/system/global/user',
+        token: accessToken,
+        skipUnauthorizedHandling: true,
       );
-      await _syncCookie(normalizedServer, response: response);
+      if (!isCurrent()) return null;
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        _api.handleSessionAuthorization(
+          response,
+          server: normalizedServer,
+          accessToken: accessToken,
+        );
+        return null;
+      }
+      await _syncCookie(
+        normalizedServer,
+        response: response,
+        isCurrent: isCurrent,
+      );
+      if (!isCurrent()) return null;
       final data = response.data;
       if (data == null) {
         _talker.warning('获取用户全局配置失败: 返回数据为空');
@@ -457,14 +475,18 @@ class AuthRepository extends GetxService {
     }
   }
 
-  Future<void> _syncCookie(String server, {Response<dynamic>? response}) async {
+  Future<void> _syncCookie(
+    String server, {
+    required Response<dynamic> response,
+    required bool Function() isCurrent,
+  }) async {
     try {
       var cookieHeader = await _api.getCookieHeader(
         url: server,
         preferCache: false,
       );
-      cookieHeader ??= _compactSetCookie(response?.headers['set-cookie']);
-      if (cookieHeader != null && cookieHeader.isNotEmpty) {
+      cookieHeader ??= _compactSetCookie(response.headers['set-cookie']);
+      if (isCurrent() && cookieHeader != null && cookieHeader.isNotEmpty) {
         _appService.setCookie(cookieHeader);
       }
     } catch (e) {

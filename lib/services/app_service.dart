@@ -32,6 +32,7 @@ class AppService extends GetxService {
   final llmSupportAudioOutput = false.obs;
   final aiRecommendEnabled = false.obs;
   final agentCacheScopeKey = ''.obs;
+  final recommendSessionRevision = 0.obs;
   final selectedAppIconId = 'default'.obs;
   final appIconService = AppIconService();
 
@@ -272,12 +273,16 @@ class AppService extends GetxService {
 
   /// 设置基础URL
   void setBaseUrl(String baseUrl) {
+    if (_baseUrl == baseUrl) return;
     _baseUrl = baseUrl;
+    _publishRecommendSession();
   }
 
   /// 清除基础URL
   void clearBaseUrl() {
+    if (_baseUrl == null) return;
     _baseUrl = null;
+    _publishRecommendSession();
   }
 
   /// 检查是否有基础URL
@@ -287,6 +292,8 @@ class AppService extends GetxService {
   String? get cookie => _cookie;
 
   LoginResponse? _loginResponse;
+  String? _loginServer;
+  ({String server, int userId, String token})? _recommendSession;
 
   LoginResponse? get loginResponse => _loginResponse;
 
@@ -374,32 +381,20 @@ class AppService extends GetxService {
   }
 
   void restoreSessionFromProfile(LoginProfile profile) {
-    setBaseUrl(profile.server);
-    _loginResponse = LoginResponse(
-      accessToken: profile.accessToken,
-      tokenType: profile.tokenType,
-      superUser: profile.superUser,
-      userId: profile.userId,
-      userName: profile.userName,
-      avatar: profile.avatar,
-      level: profile.level,
-      permissions: _permissionsFromJson(profile.permissionsJson),
-      wizard: profile.wizard,
+    _setLoginSession(
+      profile.server,
+      LoginResponse(
+        accessToken: profile.accessToken,
+        tokenType: profile.tokenType,
+        superUser: profile.superUser,
+        userId: profile.userId,
+        userName: profile.userName,
+        avatar: profile.avatar,
+        level: profile.level,
+        permissions: _permissionsFromJson(profile.permissionsJson),
+        wizard: profile.wizard,
+      ),
     );
-
-    final currentUserId = _userInfo?.id;
-    final normalizedProfileName = profile.userName.trim().toLowerCase();
-    final normalizedUserInfoName = _userInfo?.name.trim().toLowerCase();
-    final isSameUser =
-        currentUserId == profile.userId ||
-        (normalizedUserInfoName != null &&
-            normalizedUserInfoName.isNotEmpty &&
-            normalizedUserInfoName == normalizedProfileName);
-    if (!isSameUser) {
-      _userInfo = null;
-    }
-    _syncAgentCacheScope();
-    _clearRestrictedPluginCachesIfNeeded();
   }
 
   LoginProfile? get currentStoredProfile {
@@ -508,6 +503,37 @@ class AppService extends GetxService {
   }
 
   bool get canDiscovery => hasPermission('discovery');
+
+  bool get hasRecommendSession => _recommendSession != null;
+
+  void _publishRecommendSession() {
+    final server = _baseUrl?.trim().replaceFirst(RegExp(r'/+$'), '');
+    final login = _loginResponse;
+    final next =
+        server != null &&
+            server.isNotEmpty &&
+            server == _loginServer &&
+            login != null &&
+            login.userId > 0 &&
+            login.accessToken.trim().isNotEmpty &&
+            (_userInfo == null || _userInfo!.id == login.userId) &&
+            canDiscovery
+        ? (server: server, userId: login.userId, token: login.accessToken)
+        : null;
+    if (_recommendSession == next) return;
+    _recommendSession = next;
+    recommendSessionRevision.value++;
+  }
+
+  bool profileCanDiscover(LoginProfile profile) =>
+      profile.superUser == true ||
+      _parsePermissionValue(
+            _permissionValueFromMap(
+              _permissionsFromJson(profile.permissionsJson),
+              'discovery',
+            ),
+          ) ==
+          true;
 
   /// 站点资源搜索（搜索结果页、详情内搜资源）
   bool get canSearch => hasPermission('search');
@@ -733,6 +759,7 @@ class AppService extends GetxService {
   /// 清除登录态（内存）
   void clearLoginState() {
     _loginResponse = null;
+    _loginServer = null;
     _userInfo = null;
     _cookie = null;
     agentCacheScopeKey.value = '';
@@ -741,6 +768,7 @@ class AppService extends GetxService {
     llmSupportAudioInput.value = false;
     llmSupportAudioOutput.value = false;
     aiRecommendEnabled.value = false;
+    _publishRecommendSession();
     if (kIsWeb) {
       SharedPreferences.getInstance().then(
         (p) => p.remove(kAppSessionCookieKey),
@@ -748,28 +776,29 @@ class AppService extends GetxService {
     }
   }
 
-  saveProfile(String server, LoginResponse login) {
-    final currentUserId = _userInfo?.id;
-    final currentUserName = _userInfo?.name.trim().toLowerCase();
-    final nextUserName = login.userName.trim().toLowerCase();
-    _loginResponse = login;
-    setBaseUrl(server);
-    final isSameUser =
-        currentUserId == login.userId ||
-        (currentUserName != null &&
-            currentUserName.isNotEmpty &&
-            currentUserName == nextUserName);
-    if (!isSameUser) {
+  saveProfile(String server, LoginResponse login) =>
+      _setLoginSession(server, login);
+
+  void _setLoginSession(String server, LoginResponse login) {
+    final normalized = server.trim().replaceFirst(RegExp(r'/+$'), '');
+    if (_loginServer != normalized ||
+        _userInfo?.id != login.userId ||
+        _loginResponse?.accessToken != login.accessToken) {
       _userInfo = null;
     }
+    _loginServer = normalized;
+    _baseUrl = server;
+    _loginResponse = login;
     _syncAgentCacheScope();
     _clearRestrictedPluginCachesIfNeeded();
+    _publishRecommendSession();
   }
 
   void saveUserInfo(UserInfo userInfo) {
     _userInfo = userInfo;
     _syncAgentCacheScope();
     _clearRestrictedPluginCachesIfNeeded();
+    _publishRecommendSession();
   }
 
   void _syncAgentCacheScope() {

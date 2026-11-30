@@ -18,7 +18,6 @@ import 'package:moviepilot_mobile/utils/frame_jank_reporter.dart';
 import 'package:moviepilot_mobile/utils/image_cache_manager.dart';
 import 'package:moviepilot_mobile/utils/image_util.dart';
 
-import 'package:moviepilot_mobile/modules/player/controllers/player_launch_controller.dart';
 import 'package:moviepilot_mobile/modules/dynamic_form/adapters/plugin_form_adapter_registry.dart';
 import 'package:moviepilot_mobile/modules/dynamic_form/adapters/brush_flow_form_controller.dart';
 import 'package:moviepilot_mobile/modules/dynamic_form/adapters/douban_folio_form_controller.dart';
@@ -42,21 +41,23 @@ import 'package:moviepilot_mobile/modules/dynamic_form/widgets/VueStyle/vuequark
 Future<void> bootstrapApp() async {
   AppImageCacheManager.configureGlobalDecodedCache();
   try {
-    Get.put(AppLog());
-    await Get.putAsync(() => HiveService().init(), permanent: true);
-    await Get.putAsync(
-      () => IosWidgetNavigationService().init(),
-      permanent: true,
-    );
+    Get.put(AppLog(), permanent: true);
+    Get.put(AppService(), permanent: true);
+    await Future.wait<void>([
+      Get.putAsync<HiveService>(() => HiveService().init(), permanent: true),
+      Get.putAsync<IosWidgetNavigationService>(
+        () => IosWidgetNavigationService().init(),
+        permanent: true,
+      ),
+    ]);
     Get.put(JPushService(), permanent: true);
     Get.put(IosSharedSessionService(), permanent: true);
-    Get.put(AppService());
     Get.put(ApiClient());
-    Get.put(PlayerLaunchController.to);
-    Get.put(AppUpdateService(), permanent: true);
-    Get.put(UpdateMirrorStore(), permanent: true);
-    Get.put(UpdateSpeedTester(), permanent: true);
-    Get.put(MediaDetailService());
+    GetInstance()
+      ..lazyPut(() => AppUpdateService(), permanent: true)
+      ..lazyPut(() => UpdateMirrorStore(), permanent: true)
+      ..lazyPut(() => UpdateSpeedTester(), permanent: true);
+    Get.put(MediaDetailService(), permanent: true);
     Get.put(DanmakuDisplaySettingsService(), permanent: true);
     Get.put(ImageUtil());
     // 注册 vue 模式插件适配器
@@ -111,6 +112,7 @@ Future<void> bootstrapApp() async {
   registerIkuaiRouterBackupRenderer();
   registerVueQuarkDiskRenderer();
   registerDoubanFolioRenderer();
+  FrameJankReporter.install();
   WidgetsBinding.instance.addObserver(_WidgetRefreshLifecycle());
 }
 
@@ -124,9 +126,8 @@ class _WidgetRefreshLifecycle with WidgetsBindingObserver {
   }
 }
 
-/// 首帧之后执行的初始化：慢帧诊断、推送 SDK 注册、APK 更新缓存清理
+/// 首帧渲染后注册推送 SDK 并清理 APK 更新缓存。
 Future<void> postLaunchInit() async {
-  FrameJankReporter.install();
   try {
     if (Get.isRegistered<JPushService>()) {
       await Get.find<JPushService>().init();

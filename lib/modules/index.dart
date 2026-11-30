@@ -168,7 +168,7 @@ class _IndexState extends State<Index> {
 
   bool _canOpenTab(int index) {
     switch (index) {
-      case 1:
+      case kRecommendTabIndex:
       case 2:
         return _appService.canDiscovery;
       case 4:
@@ -188,7 +188,7 @@ class _IndexState extends State<Index> {
 
   void _showTabPermissionDenied(int index) {
     switch (index) {
-      case 1:
+      case kRecommendTabIndex:
       case 2:
         ToastUtil.info('当前帐号无发现内容权限');
         return;
@@ -254,7 +254,7 @@ class _IndexState extends State<Index> {
     switch (index) {
       case 0:
         return DashboardPage(scrollController: scrollController);
-      case 1:
+      case kRecommendTabIndex:
         return RecommendPage(scrollController: scrollController);
       case 2:
         return DiscoverPage(scrollController: scrollController);

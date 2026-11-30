@@ -18,6 +18,37 @@ import 'package:moviepilot_mobile/services/ios_shared_session_service.dart';
 import 'package:moviepilot_mobile/services/hive_service.dart';
 import 'package:get/get.dart' as g;
 
+const _cookieSessionKey = 'cookieSession';
+
+class _SessionCookieManager extends CookieManager {
+  _SessionCookieManager(super.cookieJar, this._currentSession, this._write);
+
+  final int Function() _currentSession;
+  final Future<void> Function(Future<void> Function()) _write;
+
+  @override
+  Future<void> onRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) {
+    options.extra.putIfAbsent(_cookieSessionKey, _currentSession);
+    return super.onRequest(options, handler);
+  }
+
+  @override
+  Future<void> saveCookies(Response<dynamic> response) {
+    if (response.headers['set-cookie']?.isNotEmpty != true) {
+      return Future<void>.value();
+    }
+    return _write(() async {
+      if (response.requestOptions.extra[_cookieSessionKey] ==
+          _currentSession()) {
+        await super.saveCookies(response);
+      }
+    });
+  }
+}
+
 enum RequestMethod { get, post, put, delete }
 
 class ApiAuthException implements Exception {
@@ -56,6 +87,8 @@ class ApiClient extends g.GetxController {
   Uri? _cachedCookieUri;
   DateTime? _cachedCookieAt;
   bool _authClearing = false;
+  int _cookieSession = 0;
+  Future<void> _cookieWrites = Future<void>.value();
 
   /// 401/403 处置器:静默重登恢复,失败则清理会话并踢回登录页。
   late final ApiAuthRecovery _recovery;
@@ -105,7 +138,9 @@ class ApiClient extends g.GetxController {
     }
     _cookieJar = cookieJar;
     if (!kIsWeb) {
-      _dio.interceptors.add(CookieManager(_cookieJar));
+      _dio.interceptors.add(
+        _SessionCookieManager(_cookieJar, () => _cookieSession, _writeCookies),
+      );
     }
     _dio.interceptors.add(
       InterceptorsWrapper(
@@ -152,12 +187,42 @@ class ApiClient extends g.GetxController {
 
   Future<void> _ensureReady() => _ready;
 
+  /// 用于固定服务器及令牌的请求，过期响应不能使新账号退出。
+  void handleSessionAuthorization(
+    Response<dynamic> response, {
+    required String server,
+    required String accessToken,
+  }) {
+    if (_isCurrentRequest(response.requestOptions) &&
+        token == accessToken &&
+        baseUrl?.replaceFirst(RegExp(r'/+$'), '') ==
+            server.replaceFirst(RegExp(r'/+$'), '')) {
+      _handleUnauthorized(response.statusCode, response.data);
+    }
+  }
+
+  bool _isCurrentRequest(RequestOptions? options) {
+    final session = options?.extra[_cookieSessionKey];
+    return session == null || session == _cookieSession;
+  }
+
+  void _handleResponseUnauthorized(Response<dynamic> response) {
+    _maybeHandleUnauthorized(
+      response.requestOptions,
+      response.statusCode,
+      response.data,
+    );
+  }
+
   void _maybeHandleUnauthorized(
     RequestOptions? opts,
     int? status, [
     dynamic body,
   ]) {
-    if (opts?.extra['skipUnauthorizedHandling'] == true) return;
+    if (opts?.extra['skipUnauthorizedHandling'] == true ||
+        !_isCurrentRequest(opts)) {
+      return;
+    }
     _handleUnauthorized(status, body);
   }
 
@@ -191,7 +256,13 @@ class ApiClient extends g.GetxController {
     }
   }
 
-  String? token;
+  String? _token;
+  String? get token => _token;
+  set token(String? value) {
+    if (_token == value) return;
+    _token = value;
+    _invalidateCookieSession();
+  }
 
   /// 获取 Cookie Header（优先根据传入 url，否则使用 baseUrl）
   Future<String?> getCookieHeader({
@@ -214,7 +285,10 @@ class ApiClient extends g.GetxController {
       return value;
     }
 
+    final session = _cookieSession;
+    await _ensureReady();
     final cookies = await _cookieJar.loadForRequest(uri);
+    if (session != _cookieSession) return null;
     final header = cookies.isEmpty
         ? null
         : cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; ');
@@ -258,6 +332,7 @@ class ApiClient extends g.GetxController {
   /// 登录时会根据用户输入的 serverUrl 调用该方法，
   /// 之后所有以 `/api/...` 开头的请求都会以此为前缀。
   void setBaseUrl(String baseUrl) {
+    if (this.baseUrl != baseUrl) _invalidateCookieSession();
     _pendingBaseUrl = baseUrl;
     if (_dioReady) {
       _dio.options.baseUrl = baseUrl;
@@ -312,13 +387,34 @@ class ApiClient extends g.GetxController {
   }
 
   /// 清理当前传输层会话，避免切换账号时复用上一个账号的 Cookie。
-  Future<void> clearSessionCookies() async {
+  Future<void> clearSessionCookies({String? server}) async {
+    _invalidateCookieSession();
+    try {
+      await _writeCookies(() async {
+        await _ensureReady();
+        if (server == null) {
+          await _cookieJar.deleteAll();
+          return;
+        }
+        final uri = Uri.tryParse(server);
+        if (uri != null && uri.host.isNotEmpty) {
+          await _cookieJar.delete(uri, true);
+        }
+      });
+    } catch (_) {}
+  }
+
+  void _invalidateCookieSession() {
+    _cookieSession++;
     _cachedCookieHeader = null;
     _cachedCookieUri = null;
     _cachedCookieAt = null;
-    try {
-      await _cookieJar.deleteAll();
-    } catch (_) {}
+  }
+
+  Future<void> _writeCookies(Future<void> Function() write) {
+    final pending = _cookieWrites.then((_) => write());
+    _cookieWrites = pending.then<void>((_) {}, onError: (Object _) {});
+    return pending;
   }
 
   Future<Response<T>> request<T>(
@@ -347,7 +443,7 @@ class ApiClient extends g.GetxController {
         queryParameters: queryParameters,
         options: options,
       );
-      _handleUnauthorized(response.statusCode, response.data);
+      _handleResponseUnauthorized(response);
       return response;
     } else if (method == RequestMethod.post) {
       final response = await _dio.post<T>(
@@ -356,7 +452,7 @@ class ApiClient extends g.GetxController {
         queryParameters: queryParameters,
         options: options,
       );
-      _handleUnauthorized(response.statusCode, response.data);
+      _handleResponseUnauthorized(response);
       return response;
     } else if (method == RequestMethod.put) {
       final response = await _dio.put<T>(
@@ -365,7 +461,7 @@ class ApiClient extends g.GetxController {
         queryParameters: queryParameters,
         options: options,
       );
-      _handleUnauthorized(response.statusCode, response.data);
+      _handleResponseUnauthorized(response);
       return response;
     } else if (method == RequestMethod.delete) {
       final response = await _dio.delete<T>(
@@ -374,7 +470,7 @@ class ApiClient extends g.GetxController {
         queryParameters: queryParameters,
         options: options,
       );
-      _handleUnauthorized(response.statusCode, response.data);
+      _handleResponseUnauthorized(response);
       return response;
     } else {
       throw ArgumentError('Invalid method: $method');
@@ -407,9 +503,7 @@ class ApiClient extends g.GetxController {
               },
             ),
     );
-    if (!skipUnauthorizedHandling) {
-      _handleUnauthorized(response.statusCode, response.data);
-    }
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -435,7 +529,7 @@ class ApiClient extends g.GetxController {
         validateStatus: (_) => true,
       ),
     );
-    _handleUnauthorized(response.statusCode, response.data);
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -474,9 +568,7 @@ class ApiClient extends g.GetxController {
       queryParameters: queryParameters,
       options: options,
     );
-    if (!skipUnauthorizedHandling) {
-      _handleUnauthorized(response.statusCode, response.data);
-    }
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -506,7 +598,7 @@ class ApiClient extends g.GetxController {
       queryParameters: queryParameters,
       options: options,
     );
-    _handleUnauthorized(response.statusCode, response.data);
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -535,7 +627,7 @@ class ApiClient extends g.GetxController {
       validateStatus: (status) => true,
     );
     final response = await _dio.post<T>(path, data: data, options: options);
-    _handleUnauthorized(response.statusCode, response.data);
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -548,6 +640,7 @@ class ApiClient extends g.GetxController {
     bool skipUnauthorizedHandling = false,
     bool skipV3EnvelopeUnwrap = false,
   }) async {
+    final session = _cookieSession;
     await _ensureReady();
     final authToken = token ?? this.token;
     _log.info('API请求: $path, token: ${authToken != null ? '***' : 'null'}');
@@ -563,6 +656,7 @@ class ApiClient extends g.GetxController {
         return true;
       },
       extra: {
+        _cookieSessionKey: session,
         if (skipUnauthorizedHandling) 'skipUnauthorizedHandling': true,
         if (skipV3EnvelopeUnwrap) kSkipV3EnvelopeUnwrapKey: true,
       },
@@ -572,9 +666,7 @@ class ApiClient extends g.GetxController {
       queryParameters: queryParameters,
       options: options,
     );
-    if (!skipUnauthorizedHandling) {
-      _handleUnauthorized(response.statusCode, response.data);
-    }
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -607,7 +699,7 @@ class ApiClient extends g.GetxController {
       queryParameters: queryParameters,
       options: options,
     );
-    _handleUnauthorized(response.statusCode, response.data);
+    _handleResponseUnauthorized(response);
     return response;
   }
 
@@ -648,7 +740,7 @@ class ApiClient extends g.GetxController {
     if (status == 401 || status == 403) {
       final reason = await _readErrorStream(response.data);
       if (handleAuth) {
-        _handleUnauthorized(status, reason);
+        _maybeHandleUnauthorized(response.requestOptions, status, reason);
         throw ApiAuthException(status, response.statusMessage);
       }
       throw ApiHttpException(status, response.statusMessage);
@@ -697,7 +789,7 @@ class ApiClient extends g.GetxController {
     final status = response.statusCode ?? 0;
     if (status == 401 || status == 403) {
       final reason = await _readErrorStream(response.data);
-      _handleUnauthorized(status, reason);
+      _maybeHandleUnauthorized(response.requestOptions, status, reason);
       throw ApiAuthException(status, response.statusMessage);
     }
     if (status >= 400) {
@@ -743,12 +835,7 @@ class ApiClient extends g.GetxController {
     try {
       token = null;
       _appService.clearLoginState();
-      _cachedCookieHeader = null;
-      _cachedCookieUri = null;
-      _cachedCookieAt = null;
-      try {
-        await _cookieJar.deleteAll();
-      } catch (_) {}
+      await clearSessionCookies();
       if (!kIsWeb) {
         try {
           final profiles = _hiveService.loginProfileBox.values.toList();

@@ -22,9 +22,6 @@ class HiveService extends GetxService {
   late final Box<SiteModelCache> siteModelCacheBox;
   late final Box<SiteUserDataCache> siteUserDataCacheBox;
   late final Box<SearchHistoryEntry> searchHistoryBox;
-  late final Box<AgentSessionCache> agentSessionCacheBox;
-  late final Box<AgentMessagesCacheEntry> agentMessagesCacheBox;
-  late final Box<String> agentMetaCacheBox;
 
   Future<HiveService> init() async {
     await Hive.initFlutter();
@@ -49,28 +46,34 @@ class HiveService extends GetxService {
 
     // Open boxes
     loginProfileBox = await Hive.openBox<LoginProfile>('loginProfiles');
-    mediaDetailCacheBox =
-        await Hive.openBox<MediaDetailCache>('mediaDetailCache');
-    pluginModelCacheBox =
-        await Hive.openBox<PluginModelCache>('pluginModelCache');
+    mediaDetailCacheBox = await Hive.openBox<MediaDetailCache>(
+      'mediaDetailCache',
+    );
+    pluginModelCacheBox = await Hive.openBox<PluginModelCache>(
+      'pluginModelCache',
+    );
     installedPluginModelCacheBox =
         await Hive.openBox<InstalledPluginModelCache>(
-            'installedPluginModelCache');
-    pluginPaletteCacheBox =
-        await Hive.openBox<PluginPaletteCacheEntry>('pluginPaletteCache');
+          'installedPluginModelCache',
+        );
+    pluginPaletteCacheBox = await Hive.openBox<PluginPaletteCacheEntry>(
+      'pluginPaletteCache',
+    );
     siteIconCacheBox = await Hive.openBox<SiteIconCache>('siteIconCache');
     siteModelCacheBox = await Hive.openBox<SiteModelCache>('siteModelCache');
-    siteUserDataCacheBox =
-        await Hive.openBox<SiteUserDataCache>('siteUserDataCache');
-    searchHistoryBox =
-        await Hive.openBox<SearchHistoryEntry>('searchHistory');
-    agentSessionCacheBox =
-        await Hive.openBox<AgentSessionCache>('agentSessionCache');
-    agentMessagesCacheBox = await Hive.openBox<AgentMessagesCacheEntry>(
-      'agentMessagesCache',
+    siteUserDataCacheBox = await Hive.openBox<SiteUserDataCache>(
+      'siteUserDataCache',
     );
-    agentMetaCacheBox = await Hive.openBox<String>('agentMetaCache');
-
+    searchHistoryBox = await Hive.openBox<SearchHistoryEntry>('searchHistory');
     return this;
   }
+
+  Future<Box<AgentSessionCache>> openAgentSessionCache() =>
+      Hive.openBox<AgentSessionCache>('agentSessionCache');
+
+  Future<Box<AgentMessagesCacheEntry>> openAgentMessagesCache() =>
+      Hive.openBox<AgentMessagesCacheEntry>('agentMessagesCache');
+
+  Future<Box<String>> openAgentMetaCache() =>
+      Hive.openBox<String>('agentMetaCache');
 }
