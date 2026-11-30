@@ -369,6 +369,7 @@ class SearchIndexPage extends GetView<SearchIndexController> {
 
   Widget _buildRecommendMediaPager(BuildContext context) {
     final rec = Get.find<RecommendController>();
+    rec.ensureBrowseLoaded();
     final sub = _pickRecommendPagerSubcategory(rec);
     rec.ensureSubCategoryLoaded(sub);
     final theme = Theme.of(context);

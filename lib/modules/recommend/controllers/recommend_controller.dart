@@ -4,11 +4,11 @@ import 'dart:io';
 
 import 'package:get/get.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/login/repositories/auth_repository.dart';
 import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_api_item_ext.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
+import 'package:moviepilot_mobile/modules/recommend/models/recommend_feed.dart';
 import 'package:moviepilot_mobile/modules/search/services/search_keyword_hints_service.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
@@ -200,14 +200,8 @@ class RecommendController extends GetxController {
   final errorByKey = <String, String?>{}.obs;
 
   final subscribeService = Get.put(SubscribeService());
-
-  final categoryPageController = PageController(viewportFraction: 0.95);
-
-  PageController? _bannerPageController;
-  PageController get bannerPageController =>
-      _bannerPageController ??= PageController(viewportFraction: 1);
-
-  final bannerPageIndex = 0.obs;
+  late final feed = RecommendFeed(loadPage: _loadFeedPage);
+  Future<void>? _browseInit;
 
   Future<void> _requestQueue = Future.value();
   final _pendingKeys = <String>{};
@@ -229,17 +223,51 @@ class RecommendController extends GetxController {
 
   List<String> get allVisibleSubCategories => _visibleAllSubCategories();
 
-  @override
-  void onInit() {
-    super.onInit();
-    _initLocalConfig();
-  }
+  /// 搜索页的「浏览」仍使用完整分类目录，首次打开时才预加载。
+  Future<void> ensureBrowseLoaded() => _browseInit ??= _initLocalConfig();
 
   @override
   void onClose() {
-    categoryPageController.dispose();
-    _bannerPageController?.dispose();
+    feed.dispose();
     super.onClose();
+  }
+
+  Future<FeedPage> _loadFeedPage(RecommendFeedSource source, int page) async {
+    if (!_appService.canDiscovery) {
+      throw StateError('当前帐号无发现内容权限');
+    }
+    if (page == 1 && source.catalog == 'douban') {
+      await ensureUserCookieRefreshed().timeout(const Duration(seconds: 20));
+    }
+    final cutoff = recommendRecentCutoff(DateTime.now());
+    final response = await _apiClient.get<dynamic>(
+      RecommendSource.resolveApiPath(source.apiKey),
+      queryParameters: {
+        'page': page,
+        if (source.catalog == 'douban') 'count': 20,
+        if (source.catalog == 'themoviedb') ...{
+          'sort_by': 'popularity.desc',
+          'release_date': cutoff.toIso8601String().substring(0, 10),
+        },
+      },
+      timeout: 20,
+      skipV3EnvelopeUnwrap: true,
+    );
+    if (response.statusCode != 200) {
+      throw ApiHttpException(response.statusCode ?? 0, '获取推荐榜单失败');
+    }
+    final payload = _decodePayload(response.data);
+    if (payload is Map && payload['success'] == false) {
+      throw StateError('获取推荐榜单失败');
+    }
+    final rows = payload is Map ? payload['data'] : payload;
+    if (rows is! List) throw const FormatException('推荐榜单响应缺少列表');
+    final items = _parseItems(rows, source: source);
+    if (!isClosed && Get.isRegistered<SearchKeywordHintsService>()) {
+      unawaited(Get.find<SearchKeywordHintsService>().ingestFromItems(items));
+    }
+    // 豆瓣会先分页再剔除不可用条目，返回不足 20 条的页后面仍可能有影片。
+    return (items: items, hasMore: rows.isNotEmpty);
   }
 
   Future<void> _initLocalConfig() async {
@@ -626,9 +654,7 @@ class RecommendController extends GetxController {
 
       final payload = _decodePayload(response.data);
       final list = _extractList(payload);
-      final category = _categoryForSubCategory(subCategory);
-      final fallbackMediaType = category?.label ?? '电影';
-      final items = _parseItems(list, fallbackMediaType: fallbackMediaType);
+      final items = _parseItems(list);
 
       itemsByKey[key] = items;
       itemsByKey.refresh();
@@ -704,7 +730,7 @@ class RecommendController extends GetxController {
 
   List<RecommendApiItem> _parseItems(
     List<dynamic> rawList, {
-    required String fallbackMediaType,
+    RecommendFeedSource? source,
   }) {
     final items = <RecommendApiItem>[];
     for (var i = 0; i < rawList.length; i++) {
@@ -712,6 +738,11 @@ class RecommendController extends GetxController {
       if (raw is! Map) continue;
       final map = _toStringKeyMap(raw);
       try {
+        if (source != null) {
+          map['source'] ??= map['media_source'] ?? source.catalog;
+          map['type'] ??= source.isMovie ? '电影' : '电视剧';
+          if (map['year'] is num) map['year'] = map['year'].toString();
+        }
         final apiItem = RecommendApiItem.fromJson(normalizeMediaJson(map));
         items.add(apiItem);
       } catch (e, st) {
@@ -719,14 +750,6 @@ class RecommendController extends GetxController {
       }
     }
     return items;
-  }
-
-  RecommendCategory? _categoryForSubCategory(String subCategory) {
-    for (final category in RecommendCategory.values) {
-      if (category == RecommendCategory.all) continue;
-      if (category.subCategories.contains(subCategory)) return category;
-    }
-    return null;
   }
 
   void _prefetchSubscribeStatuses(Iterable<RecommendApiItem> items) {

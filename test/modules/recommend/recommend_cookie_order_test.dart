@@ -7,6 +7,7 @@ import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/login/repositories/auth_repository.dart';
 import 'package:moviepilot_mobile/modules/profile/models/user_global_config.dart';
 import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_controller.dart';
+import 'package:moviepilot_mobile/modules/recommend/models/recommend_feed.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 
@@ -15,6 +16,8 @@ class _OrderedApi extends GetxService implements ApiClient {
   _OrderedApi(this.events);
 
   final List<String> events;
+  final queries = <String, Map<String, dynamic>>{};
+  final responses = <String, dynamic>{};
   dynamic payload = const [];
   int status = 200;
 
@@ -32,9 +35,10 @@ class _OrderedApi extends GetxService implements ApiClient {
     bool skipV3EnvelopeUnwrap = false,
   }) async {
     events.add('GET $path');
+    queries[path] = queryParameters ?? {};
     return Response<T>(
       requestOptions: RequestOptions(path: path),
-      data: payload as T?,
+      data: (responses[path] ?? payload) as T?,
       statusCode: status,
     );
   }
@@ -86,6 +90,75 @@ class _TestRecommendController extends RecommendController {
 }
 
 void main() {
+  test('推荐墙直连四个指定榜单，豆瓣等待 Cookie，TMDB 使用近期下限', () async {
+    final events = <String>[];
+    final gate = Completer<void>();
+    final api = _OrderedApi(events);
+    const movies = '/api/v1/recommend/douban_movie_hot';
+    const global = '/api/v1/recommend/douban_tv_weekly_global';
+    const tmdb = '/api/v1/recommend/tmdb_movies';
+    const series = '/api/v1/recommend/tmdb_tvs';
+    api.responses[movies] = {
+      'success': true,
+      'data': [
+        {'media_id': '12', 'year': 2001, 'title': '来自豆瓣的电影'},
+      ],
+    };
+    api.responses[series] = [
+      {'tmdb_id': 23, 'year': DateTime.now().year.toString(), 'title': '近期剧集'},
+      {'tmdb_id': 24, 'release_date': '1995-04-01', 'title': '经典老剧'},
+    ];
+    Get.put<ApiClient>(api);
+    Get.put<AppService>(_DiscoveryAppService());
+    Get.put<AppLog>(AppLog());
+    Get.put<AuthRepository>(_RecordingAuthRepository(events, gate));
+    final controller = Get.put(RecommendController());
+    addTearDown(Get.reset);
+
+    final combined = controller.feed.ensureLoaded(RecommendFeedTab.combined);
+    await Future<void>.delayed(Duration.zero);
+    expect(api.queries.keys, unorderedEquals([tmdb, series]));
+    gate.complete();
+    await combined;
+    expect(api.queries.keys, unorderedEquals([movies, global, tmdb, series]));
+    expect(api.queries[movies], {'page': 1, 'count': 20});
+    final cutoff = recommendRecentCutoff(DateTime.now());
+    expect(api.queries[tmdb], {
+      'page': 1,
+      'sort_by': 'popularity.desc',
+      'release_date': cutoff.toIso8601String().substring(0, 10),
+    });
+    expect(api.queries[series], api.queries[tmdb]);
+    final items = controller.feed.itemsFor(RecommendFeedTab.combined);
+    expect(items.map((item) => item.title), ['来自豆瓣的电影', '近期剧集']);
+    expect(items.first.douban_id ?? items.first.media_id, '12');
+    expect(items.first.mediaid_prefix, 'douban');
+    expect(items.first.year, '2001');
+    expect(items.last.type, '电视剧');
+    expect(items.last.media_id, '23');
+    await controller.feed.ensureLoaded(RecommendFeedTab.movies);
+    expect(events.where((e) => e.startsWith('GET ')), hasLength(4));
+
+    api.responses[movies] = [
+      {'douban_id': '13', 'title': '豆瓣第二页'},
+    ];
+    await controller.feed.loadMore(RecommendFeedTab.movies);
+    expect(api.queries[movies]?['page'], 2);
+    expect(
+      controller.feed.itemsFor(RecommendFeedTab.movies).last.title,
+      '豆瓣第二页',
+    );
+
+    const anime = '/api/v1/recommend/douban_tv_animation';
+    api.responses[anime] = {'success': false, 'data': []};
+    await controller.feed.ensureLoaded(RecommendFeedTab.animation);
+    expect(controller.feed.errorFor(RecommendFeedTab.animation), isNotNull);
+    api.responses[anime] = {'success': true, 'data': []};
+    await controller.feed.refresh(RecommendFeedTab.animation);
+    expect(controller.feed.errorFor(RecommendFeedTab.animation), isNull);
+    expect(controller.feed.hasMoreFor(RecommendFeedTab.animation), isFalse);
+  });
+
   test('推荐请求等待 Cookie 刷新完成后才发出', () async {
     final events = <String>[];
     final gate = Completer<void>();
