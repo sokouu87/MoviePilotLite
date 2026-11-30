@@ -141,9 +141,10 @@ class MainActivity : FlutterActivity() {
             "mono" to "MainActivityMono",
         )
         val selected = aliases[iconId] ?: return false
+        val aliasPackage = MainActivity::class.java.name.substringBeforeLast('.')
         aliases.values.forEach { alias ->
             packageManager.setComponentEnabledSetting(
-                ComponentName(this, "$packageName.$alias"),
+                ComponentName(this, "$aliasPackage.$alias"),
                 if (alias == selected) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                 else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP,

@@ -5,8 +5,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val moviePilotId = "com.example.moviepilot_mobile"
+val hyrulePreview = providers.gradleProperty("hyrulePreview").orNull == "true"
+
 android {
-    namespace = "com.example.moviepilot_mobile"
+    namespace = moviePilotId
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -23,17 +26,17 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.moviepilot_mobile"
+        applicationId = moviePilotId
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        val jpushPackageName = applicationId ?: "com.example.moviepilot_mobile"
         manifestPlaceholders.putAll(
             mapOf(
-                "JPUSH_PKGNAME" to jpushPackageName,
+                "moviePilotLabel" to "MoviePilot",
+                "JPUSH_PKGNAME" to moviePilotId,
                 "JPUSH_APPKEY" to "e462379fa18ab59e31fd7ac2",
                 "JPUSH_CHANNEL" to "developer-default",
             ),
@@ -61,6 +64,11 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
+            if (hyrulePreview) {
+                applicationIdSuffix = ".hyrule"
+                manifestPlaceholders["moviePilotLabel"] = "MoviePilot 海拉鲁"
+                manifestPlaceholders["JPUSH_PKGNAME"] = "$moviePilotId.hyrule"
+            }
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
