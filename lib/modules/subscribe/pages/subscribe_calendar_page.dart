@@ -1,782 +1,402 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_calendar_controller.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_calendar_models.dart';
-import 'package:moviepilot_mobile/utils/image_util.dart';
-import 'package:moviepilot_mobile/widgets/cached_image.dart';
+import 'package:moviepilot_mobile/modules/subscribe/widgets/release_calendar_card.dart';
 
-String get _todayUtcString =>
-    DateTime.now().toUtc().toIso8601String().substring(0, 10);
+enum _CalendarView {
+  list('列表', CupertinoIcons.list_bullet),
+  grid('网格', CupertinoIcons.square_grid_2x2),
+  two('网格 x2', CupertinoIcons.square_grid_2x2),
+  three('网格 x3', CupertinoIcons.square_grid_3x2),
+  five('网格 x5', CupertinoIcons.square_grid_4x3_fill);
 
-DateTime? _tryParseDate(String value) {
-  if (value.isEmpty || value == '未定') return null;
-  return DateTime.tryParse(value);
+  const _CalendarView(this.label, this.icon);
+  final String label;
+  final IconData icon;
 }
 
-String _weekdayLabel(String value) {
-  final date = _tryParseDate(value);
-  if (date == null) return '待定';
-  const labels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  return labels[date.weekday - 1];
-}
+enum _CalendarFilter { all, series, movie, month, quarter, unlimited }
 
-String _shortDateLabel(String value) {
-  final date = _tryParseDate(value);
-  if (date == null) return value;
-  final month = date.month.toString().padLeft(2, '0');
-  final day = date.day.toString().padLeft(2, '0');
-  return '$month/$day';
-}
-
-class SubscribeCalendarPage extends GetView<SubscribeCalendarController> {
+class SubscribeCalendarPage extends StatefulWidget {
   const SubscribeCalendarPage({super.key});
+  @override
+  State<SubscribeCalendarPage> createState() => _SubscribeCalendarPageState();
+}
 
-  static const double _horizontalPadding = 16;
+class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
+  late final controller = Get.find<SubscribeCalendarController>();
+  final _scroll = ScrollController();
+  final _target = GlobalKey();
+  _CalendarView _view = _CalendarView.list;
+  CalendarMediaKind? _kind;
+  int? _days = 30;
+  bool _needsInitialJump = true;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: const Text('订阅日历'),
-        centerTitle: false,
-        actions: [_buildExpiredToggle(context)],
-      ),
-      body: _buildBody(context),
-    );
-  }
-
-  Widget _buildExpiredToggle(BuildContext context) {
-    return Obx(() {
-      final theme = Theme.of(context);
-      final enabled = controller.hideExpired.value;
-      return Padding(
-        padding: const EdgeInsets.only(right: 10),
-        child: CupertinoButton(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          minimumSize: Size.zero,
-          borderRadius: BorderRadius.circular(999),
-          onPressed: controller.toggleHideExpired,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                enabled ? CupertinoIcons.eye_slash : CupertinoIcons.eye,
-                size: 16,
-                color: enabled
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                enabled ? '隐藏过期' : '显示全部',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: enabled
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      controller.notifyWidgetOpened();
+      unawaited(controller.load(force: false));
     });
   }
 
-  Widget _buildBody(BuildContext context) {
-    return Obx(() {
-      final loading = controller.isLoading.value;
-      final error = controller.errorText.value;
-      final items = controller.visibleItems;
-      final grouped = controller.visibleItemsGroupedByDate;
-      final options = controller.showOptions;
-      final selectedShowKey = controller.selectedShowKey.value;
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
-      return RefreshIndicator(
-        onRefresh: controller.load,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
-            _horizontalPadding,
-            14,
-            _horizontalPadding,
-            24,
-          ),
+  void _reposition(VoidCallback update) {
+    setState(update);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToToday());
+  }
+
+  void _scrollToToday({bool refine = true}) {
+    if (!mounted || !_scroll.hasClients) return;
+    final target = _target.currentContext?.findRenderObject();
+    final offset = target is RenderSliver
+        ? target.constraints.precedingScrollExtent
+        : 0.0;
+    final next = offset.clamp(0.0, _scroll.position.maxScrollExtent);
+    if ((_scroll.offset - next).abs() < .5) return;
+    _scroll.jumpTo(next);
+    // 大日程表首轮使用懒布局估算的高度，滚动目标实际布局后一帧再对齐。
+    if (refine) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _scrollToToday(refine: false),
+      );
+    }
+  }
+
+  void _selectFilter(_CalendarFilter filter) {
+    _reposition(() {
+      switch (filter) {
+        case _CalendarFilter.all:
+          _kind = null;
+        case _CalendarFilter.series:
+          _kind = CalendarMediaKind.series;
+        case _CalendarFilter.movie:
+          _kind = CalendarMediaKind.movie;
+        case _CalendarFilter.month:
+          _days = 30;
+        case _CalendarFilter.quarter:
+          _days = 90;
+        case _CalendarFilter.unlimited:
+          _days = null;
+      }
+    });
+  }
+
+  PopupMenuEntry<T> _choice<T>(T value, String text, bool selected) =>
+      PopupMenuItem<T>(
+        value: value,
+        height: 42,
+        child: Row(
           children: [
-            if (options.isNotEmpty) ...[_buildShowFilter(context, options)],
-            const SizedBox(height: 18),
-            if (loading && items.isEmpty)
-              _StateCard.loading()
-            else if (error != null && items.isEmpty)
-              _StateCard.error(message: error, onRetry: controller.load)
-            else if (items.isEmpty)
-              _StateCard.empty(
-                message: selectedShowKey == null ? '暂无剧集日历' : '当前筛选条件下暂无剧集',
-              )
-            else
-              ..._buildGroupedContent(grouped),
+            SizedBox(
+              width: 24,
+              child: selected
+                  ? const Icon(CupertinoIcons.check_mark, size: 17)
+                  : null,
+            ),
+            Text(text),
           ],
         ),
       );
-    });
+
+  PopupMenuEntry<_CalendarFilter> _section(String title) =>
+      PopupMenuItem<_CalendarFilter>(
+        enabled: false,
+        height: 32,
+        child: Text(
+          title,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+
+  Widget _pill(List<Widget> buttons) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(30),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? [const Color(0xFF2B3A46), const Color(0xFF202C37)]
+              : [Colors.white, const Color(0xFFEBF3F9)],
+        ),
+        border: Border.all(
+          color: dark ? Colors.white24 : const Color(0xFFBBC6CF),
+          width: .6,
+        ),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: buttons),
+    );
   }
 
-  Widget _buildShowFilter(
-    BuildContext context,
-    List<MapEntry<String, String>> options,
-  ) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      decoration: BoxDecoration(
-        color: CupertinoDynamicColor.resolve(
-          CupertinoColors.secondarySystemGroupedBackground,
-          context,
+  @override
+  Widget build(BuildContext context) {
+    final background = calendarBackground(context);
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+    );
+    return Scaffold(
+      backgroundColor: background,
+      appBar: AppBar(
+        title: const Text(
+          '日历',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
         ),
-        borderRadius: BorderRadius.circular(18),
+        centerTitle: false,
+        titleSpacing: Navigator.of(context).canPop() ? 0 : 20,
+        toolbarHeight: 56,
+        backgroundColor: background,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        actions: [
+          _pill([
+            IconButton(
+              icon: const Icon(CupertinoIcons.calendar, size: 26),
+              tooltip: '今天',
+              onPressed: _scrollToToday,
+            ),
+          ]),
+          const SizedBox(width: 10),
+          _pill([
+            PopupMenuButton<_CalendarFilter>(
+              tooltip: '筛选',
+              position: PopupMenuPosition.under,
+              shape: buttonShape,
+              icon: const Icon(
+                CupertinoIcons.line_horizontal_3_decrease,
+                size: 26,
+              ),
+              onSelected: _selectFilter,
+              itemBuilder: (_) => [
+                _section('内容'),
+                _choice(_CalendarFilter.all, '全部', _kind == null),
+                _choice(
+                  _CalendarFilter.series,
+                  '剧集',
+                  _kind == CalendarMediaKind.series,
+                ),
+                _choice(
+                  _CalendarFilter.movie,
+                  '电影',
+                  _kind == CalendarMediaKind.movie,
+                ),
+                const PopupMenuDivider(),
+                _section('日期范围'),
+                _choice(_CalendarFilter.month, '30天', _days == 30),
+                _choice(_CalendarFilter.quarter, '90天', _days == 90),
+                _choice(_CalendarFilter.unlimited, '全部', _days == null),
+              ],
+            ),
+            PopupMenuButton<_CalendarView>(
+              tooltip: '视图模式，${_view.label}',
+              position: PopupMenuPosition.under,
+              shape: buttonShape,
+              icon: Icon(_view.icon, size: 26),
+              onSelected: (view) => _reposition(() => _view = view),
+              itemBuilder: (_) => [
+                for (final view in _CalendarView.values)
+                  _choice(view, view.label, _view == view),
+              ],
+            ),
+          ]),
+          const SizedBox(width: 18),
+        ],
       ),
-      child: Column(
+      body: SafeArea(
+        top: false,
+        child: Obx(() {
+          final today = controller.today;
+          final span = _days;
+          final groups = groupCalendarReleases(
+            controller.allItems,
+            kind: _kind,
+            from: span == null
+                ? null
+                : DateTime(today.year, today.month, today.day - span),
+            until: span == null
+                ? null
+                : DateTime(today.year, today.month, today.day + span),
+          );
+          final loading = controller.isLoading.value;
+          final error = controller.errorText.value;
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final width = math.min(940.0, constraints.maxWidth);
+              final columns = switch (_view) {
+                _CalendarView.list => 1,
+                _CalendarView.grid => math.max(2, (width / 135).round()),
+                _CalendarView.two => 2,
+                _CalendarView.three => 3,
+                _CalendarView.five => 5,
+              };
+              final targetDay =
+                  groups.firstWhereOrNull(
+                    (day) => day.date != null && !day.date!.isBefore(today),
+                  ) ??
+                  groups.where((day) => day.date != null).lastOrNull;
+              if (_needsInitialJump && !loading && targetDay != null) {
+                _needsInitialJump = false;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => _scrollToToday(),
+                );
+              }
+              return Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 940),
+                  child: Column(
+                    children: [
+                      if (loading && groups.isNotEmpty)
+                        const LinearProgressIndicator(minHeight: 2),
+                      if (error != null)
+                        TextButton.icon(
+                          onPressed: controller.load,
+                          icon: const Icon(CupertinoIcons.refresh, size: 16),
+                          label: Text(error),
+                        ),
+                      Expanded(
+                        child: RefreshIndicator(
+                          onRefresh: controller.load,
+                          child: CustomScrollView(
+                            controller: _scroll,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            slivers: [
+                              for (final day in groups)
+                                SliverMainAxisGroup(
+                                  key: day == targetDay
+                                      ? _target
+                                      : ValueKey(day.date),
+                                  slivers: [
+                                    PinnedHeaderSliver(
+                                      child: ColoredBox(
+                                        color: background,
+                                        child: Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            20,
+                                            16,
+                                            20,
+                                            16,
+                                          ),
+                                          child: CalendarDayHeading(
+                                            day: day.date,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    SliverLayoutBuilder(
+                                      builder: (context, sliver) =>
+                                          SliverList.builder(
+                                            itemCount:
+                                                (day.shows.length / columns)
+                                                    .ceil(),
+                                            itemBuilder: (_, index) {
+                                              final start = index * columns;
+                                              final end = math.min(
+                                                start + columns,
+                                                day.shows.length,
+                                              );
+                                              return Padding(
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                      20,
+                                                      0,
+                                                      20,
+                                                      4,
+                                                    ),
+                                                child: _row(
+                                                  day.date,
+                                                  day.shows.sublist(start, end),
+                                                  columns,
+                                                  sliver.remainingPaintExtent >
+                                                      0,
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              if (groups.isEmpty)
+                                SliverFillRemaining(
+                                  hasScrollBody: false,
+                                  child: Center(
+                                    child: loading
+                                        ? const CupertinoActivityIndicator()
+                                        : error == null
+                                        ? const Text('当前范围内没有上映安排')
+                                        : null,
+                                  ),
+                                ),
+                              const SliverToBoxAdapter(
+                                child: SizedBox(height: 24),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _row(
+    DateTime? day,
+    List<List<CalendarRelease>> cards,
+    int columns,
+    bool loadMetadata,
+  ) {
+    if (_view == _CalendarView.list) {
+      final releases = cards.single;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: ReleaseCalendarCard(
+          key: ValueKey((day, releases.first.subscription.mediaKey)),
+          releases: releases,
+          loadMetadata: loadMetadata,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                '剧集筛选',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '${options.length + 1} 项',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _FilterChip(
-                  label: '全部',
-                  selected: controller.selectedShowKey.value == null,
-                  onTap: () => controller.setShowFilter(null),
-                ),
-                ...options.map(
-                  (e) => _FilterChip(
-                    label: e.value,
-                    selected: controller.selectedShowKey.value == e.key,
-                    onTap: () => controller.setShowFilter(e.key),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _buildGroupedContent(
-    List<MapEntry<String, List<CalendarEpisodeItem>>> grouped,
-  ) {
-    final widgets = <Widget>[];
-    for (final entry in grouped) {
-      widgets.add(_DayHeader(date: entry.key, itemCount: entry.value.length));
-      for (var index = 0; index < entry.value.length; index++) {
-        widgets.add(
-          _TimelineEpisodeTile(
-            item: entry.value[index],
-            isFirst: index == 0,
-            isLast: index == entry.value.length - 1,
-          ),
-        );
-      }
-    }
-    return widgets;
-  }
-}
-
-class _DayHeader extends StatelessWidget {
-  const _DayHeader({required this.date, required this.itemCount});
-
-  final String date;
-  final int itemCount;
-
-  bool get _isPast =>
-      date.isNotEmpty && date != '未定' && date.compareTo(_todayUtcString) < 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isToday = date == _todayUtcString;
-    final isUndated = date == '未定';
-    final isPast = _isPast;
-
-    final title = isToday
-        ? '今天'
-        : isUndated
-        ? '未定'
-        : _shortDateLabel(date);
-    final subtitle = isToday
-        ? '今天更新'
-        : isUndated
-        ? '播出时间待定'
-        : _weekdayLabel(date);
-
-    final accentColor = isToday
-        ? theme.colorScheme.primary
-        : isUndated
-        ? theme.colorScheme.tertiary
-        : isPast
-        ? theme.colorScheme.outline
-        : theme.colorScheme.onSurface;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 10),
-      child: Row(
-        children: [
-          Container(
-            width: 4,
-            height: 28,
-            decoration: BoxDecoration(
-              color: accentColor.withValues(alpha: 0.8),
-              borderRadius: BorderRadius.circular(999),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: accentColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            '$itemCount 集',
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: Material(
-        color: selected
-            ? theme.colorScheme.primary.withValues(alpha: 0.12)
-            : CupertinoDynamicColor.resolve(
-                CupertinoColors.tertiarySystemGroupedBackground,
-                context,
-              ),
-        borderRadius: BorderRadius.circular(999),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(999),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            child: Text(
-              label,
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TimelineEpisodeTile extends StatelessWidget {
-  const _TimelineEpisodeTile({
-    required this.item,
-    required this.isFirst,
-    required this.isLast,
-  });
-
-  static const double _timelineLineWidth = 2;
-  static const double _dotSize = 10;
-  static const double _posterWidth = 92;
-  static const double _posterHeight = 124;
-
-  final CalendarEpisodeItem item;
-  final bool isFirst;
-  final bool isLast;
-
-  bool get _isPast =>
-      item.airDate.isNotEmpty && item.airDate.compareTo(_todayUtcString) < 0;
-
-  bool get _isToday => item.airDate == _todayUtcString;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final ep = item.episode;
-    final seasonNumber = ep.seasonNumber ?? item.seasonNumber;
-    final episodeNumber = ep.episodeNumber;
-    final lineColor = _isToday
-        ? theme.colorScheme.primary.withValues(alpha: 0.28)
-        : _isPast
-        ? theme.colorScheme.outline.withValues(alpha: 0.14)
-        : theme.colorScheme.outline.withValues(alpha: 0.2);
-    final dotColor = _isToday
-        ? theme.colorScheme.primary
-        : _isPast
-        ? theme.colorScheme.outline
-        : theme.colorScheme.secondary;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 24,
-          height: _posterHeight + 38,
-          child: Stack(
-            alignment: Alignment.topCenter,
-            children: [
-              if (!isFirst)
-                Positioned(
-                  top: 0,
-                  child: Container(
-                    width: _timelineLineWidth,
-                    height: 6,
-                    color: lineColor,
-                  ),
-                ),
-              if (!isLast)
-                Positioned(
-                  top: _dotSize + 8,
-                  bottom: 0,
-                  child: Container(width: _timelineLineWidth, color: lineColor),
-                ),
-              Positioned(
-                top: 6,
-                child: Container(
-                  width: _dotSize,
-                  height: _dotSize,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: dotColor,
-                    border: Border.all(
-                      color: theme.colorScheme.surface,
-                      width: 2,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: CupertinoDynamicColor.resolve(
-                  CupertinoColors.secondarySystemGroupedBackground,
-                  context,
-                ),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildPoster(context, episodeNumber),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                ep.name ?? '第 ${episodeNumber ?? 0} 集',
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.25,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            _StatusPill(
-                              label: _statusText,
-                              color: _statusColor(theme),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          item.showName,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: theme.colorScheme.onSurface,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            _SeasonEpisodePill(
-                              label:
-                                  'S$seasonNumber${episodeNumber == null ? '' : 'E$episodeNumber'}',
-                            ),
-                            if (ep.runtime != null && ep.runtime! > 0)
-                              _MetaPill(label: '${ep.runtime} 分钟'),
-                            _MetaPill(label: _subtitleText),
-                          ],
-                        ),
-                        if (ep.overview != null &&
-                            ep.overview!.trim().isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            ep.overview!.trim(),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              height: 1.4,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  String get _subtitleText {
-    if (item.airDate.isEmpty) return '播出待定';
-    final weekday = _weekdayLabel(item.airDate);
-    if (_isToday) return '今天更新';
-    if (_isPast) return '${_shortDateLabel(item.airDate)} · $weekday';
-    return '${_shortDateLabel(item.airDate)} · $weekday';
-  }
-
-  String get _statusText {
-    if (item.airDate.isEmpty) return '待定';
-    if (_isToday) return '今天';
-    if (_isPast) return '已播';
-    return '即将播出';
-  }
-
-  Color _statusColor(ThemeData theme) {
-    if (item.airDate.isEmpty) return theme.colorScheme.tertiary;
-    if (_isToday) return theme.colorScheme.primary;
-    if (_isPast) return theme.colorScheme.outline;
-    return theme.colorScheme.secondary;
-  }
-
-  Widget _buildPoster(BuildContext context, int? episodeNumber) {
-    final theme = Theme.of(context);
-    final ep = item.episode;
-    String? url = ep.stillPath;
-    if (url == null || url.isEmpty) url = item.showPoster;
-
-    final posterChild = (url != null && url.isNotEmpty)
-        ? CachedImage(
-            imageUrl: _normalizePosterUrl(url),
-            fit: BoxFit.cover,
-            width: _posterWidth,
-            height: _posterHeight,
-          )
-        : Container(
-            width: _posterWidth,
-            height: _posterHeight,
-            decoration: BoxDecoration(
-              color: CupertinoDynamicColor.resolve(
-                CupertinoColors.tertiarySystemGroupedBackground,
-                context,
-              ),
-            ),
-            child: Icon(
-              CupertinoIcons.tv,
-              color: theme.colorScheme.outline,
-              size: 28,
-            ),
-          );
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: Stack(
-        children: [
-          posterChild,
-          if (episodeNumber != null)
-            Positioned(
-              left: 6,
-              bottom: 6,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.54),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  'EP $episodeNumber',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  String _normalizePosterUrl(String url) {
-    var normalized = url;
-    if (!normalized.startsWith('http')) {
-      normalized = 'https://image.tmdb.org/t/p/w500$normalized';
-    }
-    return ImageUtil.convertCacheImageUrl(normalized);
-  }
-}
-
-class _MetaPill extends StatelessWidget {
-  const _MetaPill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: CupertinoDynamicColor.resolve(
-          CupertinoColors.tertiarySystemGroupedBackground,
-          context,
-        ),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-    );
-  }
-}
-
-class _SeasonEpisodePill extends StatelessWidget {
-  const _SeasonEpisodePill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primary.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: theme.colorScheme.primary.withValues(alpha: 0.18),
-        ),
-      ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.primary,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.2,
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label, required this.color});
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: color,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
-class _StateCard extends StatelessWidget {
-  const _StateCard._({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.onRetry,
-    this.loading = false,
-  });
-
-  factory _StateCard.loading() {
-    return const _StateCard._(
-      icon: CupertinoIcons.refresh,
-      title: '正在整理剧集日历',
-      message: '稍等一下，马上就好',
-      loading: true,
-    );
-  }
-
-  factory _StateCard.empty({required String message}) {
-    return _StateCard._(
-      icon: CupertinoIcons.calendar_badge_minus,
-      title: '这里暂时还是空的',
-      message: message,
-    );
-  }
-
-  factory _StateCard.error({
-    required String message,
-    required VoidCallback onRetry,
-  }) {
-    return _StateCard._(
-      icon: CupertinoIcons.exclamationmark_triangle,
-      title: '加载失败',
-      message: message,
-      onRetry: onRetry,
-    );
-  }
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final VoidCallback? onRetry;
-  final bool loading;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      decoration: BoxDecoration(
-        color: CupertinoDynamicColor.resolve(
-          CupertinoColors.secondarySystemGroupedBackground,
-          context,
-        ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: CupertinoDynamicColor.resolve(
-                CupertinoColors.tertiarySystemFill,
-                context,
-              ),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: loading
-                ? Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.4,
-                      color: theme.colorScheme.primary,
-                    ),
-                  )
-                : Icon(icon, color: theme.colorScheme.primary, size: 24),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            message,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              height: 1.4,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          if (onRetry != null) ...[
-            const SizedBox(height: 16),
-            CupertinoButton.filled(
-              onPressed: onRetry,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              borderRadius: BorderRadius.circular(999),
-              child: const Text('重试'),
+          for (int index = 0; index < columns; index++) ...[
+            if (index > 0) const SizedBox(width: 8),
+            Expanded(
+              child: index < cards.length
+                  ? ReleaseCalendarCard(
+                      key: ValueKey((
+                        day,
+                        cards[index].first.subscription.mediaKey,
+                      )),
+                      releases: cards[index],
+                      grid: true,
+                      loadMetadata: loadMetadata,
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
         ],

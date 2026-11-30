@@ -5,6 +5,7 @@ import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/login/models/login_response.dart';
 import 'package:moviepilot_mobile/modules/profile/models/user_info.dart';
 import 'package:moviepilot_mobile/modules/multifunction/debug/dashboard_calendar_debug_api.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_calendar_models.dart';
 import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
@@ -100,7 +101,22 @@ Map<String, dynamic> _episode(String date, {int number = 1}) => {
   'season_number': 1,
 };
 
+List<CalendarRelease> _between(MultifunctionController more, int days) {
+  final start = more.calendar.today;
+  final end = DateTime(start.year, start.month, start.day + days - 1);
+  return more.calendar.allItems
+      .where(
+        (row) =>
+            row.day != null &&
+            !row.day!.isBefore(start) &&
+            !row.day!.isAfter(end),
+      )
+      .toList()
+    ..sort((a, b) => a.day!.compareTo(b.day!));
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late _FakeApiClient api;
   late _FakeAppService app;
   late MultifunctionController controller;
@@ -111,7 +127,7 @@ void main() {
     Get.put<ApiClient>(api);
     Get.put<AppService>(app);
     Get.put<AppLog>(AppLog());
-    // 控制器构造函数 Get.find 该服务（音乐库入口判定）
+    // 电影上映时间来自统一日历控制器按服务端版本查询的详情接口。
     Get.put<ServerApiVersionService>(ServerApiVersionService(apiClient: api));
     controller = MultifunctionController(
       now: () => DateTime(2026, 10, 16, 0, 30),
@@ -135,20 +151,19 @@ void main() {
 
         await controller.refreshSubscribeSection();
 
-        expect(controller.isCalendarMockEnabled, isTrue);
         expect(controller.subscribeInfo.value.tvCount, 13);
-        expect(controller.calendarInfo.value.todayCount, 2);
-        expect(controller.calendarInfo.value.weekCount, 4);
+        expect(_between(controller, 1).length, 2);
+        expect(_between(controller, 7).length, 4);
         expect(
-          controller.calendarInfo.value.todayItems.map((item) => item.showName),
+          _between(controller, 1).map((item) => item.subscription.title),
           contains('测试剧集 · 第13条订阅'),
         );
         final lastDate = DateTime(now.year, now.month, now.day + 6);
         expect(
-          controller.calendarInfo.value.weekItems.last.airDate,
+          _between(controller, 7).last.day!.toIso8601String().substring(0, 10),
           lastDate.toIso8601String().split('T').first,
         );
-        expect(controller.calendarError.value, isNull);
+        expect(controller.calendar.errorText.value, isNull);
         expect(api.paths, isEmpty);
       },
     );
@@ -160,8 +175,8 @@ void main() {
 
     await controller.refreshSubscribeSection();
 
-    expect(controller.calendarDataReady.value, isFalse);
-    expect(controller.calendarInfo.value.weekItems, isEmpty);
+    expect(controller.calendar.hasLoaded.value, isFalse);
+    expect(_between(controller, 7), isEmpty);
     expect(api.paths, isEmpty);
   });
 
@@ -215,14 +230,14 @@ void main() {
 
       await controller.refreshDashboard();
 
-      expect(controller.calendarDataReady.value, isTrue);
-      expect(controller.calendarInfo.value.todayCount, 1);
-      expect(controller.calendarInfo.value.todayItems.single.showName, '剧集 13');
+      expect(controller.calendar.hasLoaded.value, isTrue);
+      expect(_between(controller, 1).length, 1);
+      expect(_between(controller, 1).single.subscription.title, '剧集 13');
       expect(
         api.paths.where((path) => path.startsWith('/api/v1/tmdb/')),
         hasLength(13),
       );
-      expect(controller.calendarError.value, isNull);
+      expect(controller.calendar.errorText.value, isNull);
     },
   );
 
@@ -236,14 +251,14 @@ void main() {
 
       await controller.refreshDashboard();
 
-      expect(controller.calendarDataReady.value, isTrue);
-      expect(controller.calendarInfo.value.todayItems.single.showName, '剧集 3');
-      expect(controller.calendarError.value, contains('部分'));
+      expect(controller.calendar.hasLoaded.value, isTrue);
+      expect(_between(controller, 1).single.subscription.title, '剧集 3');
+      expect(controller.calendar.errorText.value, contains('部分'));
     },
   );
 
   test(
-    'uses local today, includes today in seven-day window, and bounds previews only',
+    'uses local dates and keeps all episodes for the shared calendar',
     () async {
       api.subscribes = [_subscription(1)];
       api.payloads['/api/v1/tmdb/1/1'] = [
@@ -256,18 +271,15 @@ void main() {
 
       await controller.refreshSubscribeSection();
 
-      expect(controller.calendarInfo.value.todayCount, 5);
-      expect(controller.calendarInfo.value.weekCount, 6);
-      expect(controller.calendarInfo.value.todayItems, hasLength(3));
-      expect(controller.calendarInfo.value.weekItems, hasLength(4));
+      expect(_between(controller, 1).length, 5);
+      expect(_between(controller, 7).length, 6);
+      expect(_between(controller, 1), hasLength(5));
+      expect(_between(controller, 7), hasLength(6));
       expect(
-        controller.calendarInfo.value.weekItems.first.airDate,
+        _between(controller, 7).first.day!.toIso8601String().substring(0, 10),
         '2026-10-16',
       );
-      expect(
-        controller.calendarInfo.value.todayItems.first.poster,
-        'https://image.test/1.jpg',
-      );
+      expect(_between(controller, 1).first.poster, 'https://image.test/1.jpg');
     },
   );
 
@@ -290,7 +302,7 @@ void main() {
 
       await controller.refreshSubscribeSection();
 
-      expect(controller.calendarInfo.value.todayCount, 1);
+      expect(_between(controller, 1).length, 1);
       expect(api.queries['/api/v1/tmdb/42/2'], {
         'episode_group': 'custom-group',
       });
@@ -311,7 +323,7 @@ void main() {
 
       await controller.refreshSubscribeSection();
 
-      expect(controller.calendarInfo.value.todayCount, 1);
+      expect(_between(controller, 1).length, 1);
       expect(api.paths.where((path) => path.startsWith('/api/v1/tmdb/')), [
         '/api/v1/tmdb/1/1',
       ]);
@@ -324,18 +336,18 @@ void main() {
       api.subscribes = [_subscription(1)];
       api.payloads['/api/v1/tmdb/1/1'] = [_episode('2026-10-16')];
       await controller.refreshSubscribeSection();
-      final previous = controller.calendarInfo.value;
+      final previous = controller.calendar.allItems.toList();
 
       api.failures.add('/api/v1/tmdb/1/1');
       await controller.refreshSubscribeSection();
-      expect(controller.calendarInfo.value, same(previous));
-      expect(controller.calendarDataReady.value, isTrue);
-      expect(controller.calendarError.value, isNotNull);
+      expect(controller.calendar.allItems, orderedEquals(previous));
+      expect(controller.calendar.hasLoaded.value, isTrue);
+      expect(controller.calendar.errorText.value, isNotNull);
 
       api.failures.clear();
       await controller.refreshSubscribeSection();
-      expect(controller.calendarError.value, isNull);
-      expect(controller.calendarInfo.value.todayCount, 1);
+      expect(controller.calendar.errorText.value, isNull);
+      expect(_between(controller, 1).length, 1);
     },
   );
 
@@ -347,8 +359,8 @@ void main() {
 
       await controller.refreshDashboard();
 
-      expect(controller.calendarDataReady.value, isFalse);
-      expect(controller.calendarError.value, isNotNull);
+      expect(controller.calendar.hasLoaded.value, isFalse);
+      expect(controller.calendar.errorText.value, isNotNull);
     },
   );
 
@@ -358,13 +370,13 @@ void main() {
       api.subscribes = [_subscription(1)];
       api.payloads['/api/v1/tmdb/1/1'] = [_episode('2026-10-16')];
       await controller.refreshSubscribeSection();
-      final previous = controller.calendarInfo.value;
+      final previous = controller.calendar.allItems.toList();
       api.statuses['/api/v1/subscribe/'] = 503;
 
       await controller.refreshDashboard();
 
-      expect(controller.calendarInfo.value, same(previous));
-      expect(controller.calendarError.value, isNotNull);
+      expect(controller.calendar.allItems, orderedEquals(previous));
+      expect(controller.calendar.errorText.value, isNotNull);
     },
   );
 
@@ -378,10 +390,10 @@ void main() {
 
       await controller.refreshSubscribeSection();
 
-      expect(controller.calendarInfo.value.todayItems, isEmpty);
-      expect(controller.calendarInfo.value.weekCount, 0);
-      expect(controller.calendarDataReady.value, isTrue);
-      expect(controller.calendarError.value, isNull);
+      expect(_between(controller, 1), isEmpty);
+      expect(_between(controller, 7).length, 0);
+      expect(controller.calendar.hasLoaded.value, isTrue);
+      expect(controller.calendar.errorText.value, isNull);
     },
   );
 
@@ -396,9 +408,9 @@ void main() {
 
       await controller.refreshSubscribeSection();
 
-      expect(controller.calendarInfo.value.todayItems, isEmpty);
-      expect(controller.calendarDataReady.value, isFalse);
-      expect(controller.calendarError.value, isNull);
+      expect(_between(controller, 1), isEmpty);
+      expect(controller.calendar.hasLoaded.value, isFalse);
+      expect(controller.calendar.errorText.value, isNull);
       expect(api.paths, isEmpty);
     },
   );
@@ -417,7 +429,7 @@ void main() {
       final items = controller.subscribeInfo.value.posterItems;
       expect(items.where((e) => e.route == '/subscribe-movie'), hasLength(3));
       expect(items.where((e) => e.route == '/subscribe-tv'), hasLength(1));
-      expect(items.where((e) => e.route == '/subscribe-music'), hasLength(1));
+      expect(items.where((e) => e.route == '/subscribe-music'), isEmpty);
     },
   );
 
@@ -443,56 +455,41 @@ void main() {
     },
   );
 
-  test(
-    'backfills missing covers for every subscribe category',
-    () async {
-      api.subscribes = [
-        for (var i = 1; i <= 10; i++)
-          {..._subscription(i, type: '音乐'), 'poster': ''},
-        {..._subscription(11, type: '电视剧'), 'poster': ''},
-      ];
-      api.payloads['/api/v1/media/search'] = [
-        {
-          'type': '音乐',
-          'title': '另一个专辑',
-          'cover_url': 'https://cover.test/music.jpg',
-        },
-        {
-          'type': '电视剧',
-          'title': '另一个剧集',
-          'poster': 'https://cover.test/tv.jpg',
-        },
-      ];
+  test('只为可见的影视订阅补图，不发音乐搜索请求', () async {
+    api.subscribes = [
+      for (var id = 1; id <= 10; id++)
+        {..._subscription(id, type: '音乐'), 'poster': ''},
+      {..._subscription(11), 'poster': ''},
+    ];
+    api.payloads['/api/v1/media/search'] = [
+      {'type': '电视剧', 'title': '剧集 11', 'poster': 'https://cover.test/tv.jpg'},
+    ];
 
-      await controller.refreshSubscribeSection();
-      await _waitFor(
-        () =>
-            controller.subscribeInfo.value.posterItems.any(
-              (e) => e.route == '/subscribe-music',
-            ) &&
-            controller.subscribeInfo.value.posterItems.any(
-              (e) => e.route == '/subscribe-tv',
-            ),
-        reason: '分类封面补齐未完成',
-      );
+    await controller.refreshSubscribeSection();
+    await _waitFor(() => controller.subscribeInfo.value.posterItems.isNotEmpty);
+    expect(
+      controller.subscribeInfo.value.posterItems.single.poster,
+      'https://cover.test/tv.jpg',
+    );
+    expect(
+      api.paths.where((path) => path == '/api/v1/media/search'),
+      hasLength(1),
+    );
+    expect(api.queries['/api/v1/media/search']?['type'], 'media');
+  });
 
-      final items = controller.subscribeInfo.value.posterItems;
-      final music = items.where((e) => e.route == '/subscribe-music').toList();
-      final tv = items.where((e) => e.route == '/subscribe-tv').toList();
-      // 每个分类各自最多补 3 条：音乐不会把剧集的补齐名额占光。
-      expect(music, hasLength(3));
-      expect(
-        music.every((e) => e.poster == 'https://cover.test/music.jpg'),
-        isTrue,
-      );
-      expect(tv, hasLength(1));
-      expect(tv.single.poster, 'https://cover.test/tv.jpg');
-      final musicQuery = api.queryLog.firstWhere(
-        (query) => query?['type'] == 'music',
-      );
-      expect(musicQuery?['count'], 6);
-    },
-  );
+  test('更多刷新与日历共用一份订阅，不启动仪表盘管理请求', () async {
+    api.subscribes = [_subscription(7)];
+    await controller.refreshDashboard();
+    expect(api.paths, ['/api/v1/subscribe/', '/api/v1/tmdb/7/1']);
+    api.paths.clear();
+    // 再进更多仍更新订阅数量，未变更的日历可复用上次结果。
+    await controller.refreshDashboard();
+    expect(api.paths, ['/api/v1/subscribe/']);
+    api.paths.clear();
+    await controller.refreshDashboard(force: true);
+    expect(api.paths, ['/api/v1/subscribe/', '/api/v1/tmdb/7/1']);
+  });
 }
 
 Future<void> _waitFor(

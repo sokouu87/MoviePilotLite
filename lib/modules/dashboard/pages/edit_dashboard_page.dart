@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:moviepilot_mobile/theme/app_theme.dart';
 import 'package:moviepilot_mobile/widgets/bottom_sheet.dart';
 
 import '../controllers/dashboard_controller.dart';
@@ -14,13 +13,17 @@ class EditDashboardPage extends StatefulWidget {
 }
 
 class _EditDashboardPageState extends State<EditDashboardPage> {
-  late final List<String> _allWidgets;
+  final List<String> _allWidgets = [];
+  Worker? _waitingForLayout;
   final DashboardController controller = Get.find<DashboardController>();
   final _isLoading = false.obs;
   final Set<String> _selectedWidgets = <String>{};
 
   static const Map<String, IconData> _widgetIcons = {
     DashboardController.hyruleWidgetName: CupertinoIcons.captions_bubble,
+    '下载器': CupertinoIcons.arrow_down_circle_fill,
+    '插件中心': CupertinoIcons.square_grid_2x2,
+    '实用工具': CupertinoIcons.wrench_fill,
     '存储空间': CupertinoIcons.folder_fill,
     '媒体统计': CupertinoIcons.chart_pie_fill,
     '推荐媒体': CupertinoIcons.sparkles,
@@ -40,6 +43,9 @@ class _EditDashboardPageState extends State<EditDashboardPage> {
 
   static const Map<String, String> _widgetDescriptions = {
     DashboardController.hyruleWidgetName: '最近 3 部电影与字幕操作',
+    '下载器': '下载客户端与实时速度',
+    '插件中心': '已启用的插件入口',
+    '实用工具': '整理、文件与工作流',
     '存储空间': '总容量与使用率',
     '媒体统计': '电影、剧集与本月新增',
     '推荐媒体': '热门榜单横幅轮播',
@@ -60,8 +66,24 @@ class _EditDashboardPageState extends State<EditDashboardPage> {
   @override
   void initState() {
     super.initState();
-    _allWidgets = List<String>.from(DashboardController.availableWidgets);
+    if (controller.layoutReady.value) {
+      _readLayout();
+    } else {
+      _waitingForLayout = once(controller.layoutReady, (_) {
+        if (mounted) setState(_readLayout);
+      });
+    }
+  }
+
+  void _readLayout() {
+    _allWidgets.addAll(controller.orderedWidgetNames);
     _selectedWidgets.addAll(controller.displayedWidgets);
+  }
+
+  @override
+  void dispose() {
+    _waitingForLayout?.dispose();
+    super.dispose();
   }
 
   @override
@@ -75,11 +97,11 @@ class _EditDashboardPageState extends State<EditDashboardPage> {
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Get.back(),
         ),
-        title: const Text('编辑 Dashboard'),
+        title: const Text('编辑仪表盘'),
         centerTitle: false,
         actions: [
           TextButton(
-            onPressed: _toggleAll,
+            onPressed: _allWidgets.isEmpty ? null : _toggleAll,
             child: Text(
               _selectedWidgets.length == _allWidgets.length ? '全不选' : '全选',
             ),
@@ -92,30 +114,75 @@ class _EditDashboardPageState extends State<EditDashboardPage> {
                   )
                 : IconButton(
                     icon: const Icon(Icons.done_rounded),
-                    onPressed: _saveChanges,
+                    tooltip: '保存仪表盘',
+                    onPressed: _allWidgets.isEmpty ? null : _saveChanges,
                   ),
           ),
         ],
       ),
-      builder: (context, scrollController) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: GridView.builder(
-          controller: scrollController,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 2.35,
-          ),
-          itemCount: _allWidgets.length,
-          itemBuilder: (context, index) {
-            final widgetName = _allWidgets[index];
-            final isSelected = _selectedWidgets.contains(widgetName);
-            return _buildWidgetItem(context, widgetName, isSelected);
-          },
-        ),
-      ),
+      builder: (context, scrollController) => _allWidgets.isEmpty
+          ? const Center(child: CupertinoActivityIndicator())
+          : ReorderableListView.builder(
+              scrollController: scrollController,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              buildDefaultDragHandles: false,
+              itemCount: _allWidgets.length,
+              onReorder: (oldIndex, newIndex) {
+                if (newIndex > oldIndex) newIndex--;
+                setState(() {
+                  final name = _allWidgets.removeAt(oldIndex);
+                  _allWidgets.insert(newIndex, name);
+                });
+              },
+              itemBuilder: (context, index) {
+                final name = _allWidgets[index];
+                final selected = _selectedWidgets.contains(name);
+                return ListTile(
+                  key: ValueKey(name),
+                  leading: Icon(
+                    _widgetIcons[name],
+                    color: selected ? theme.colorScheme.primary : null,
+                  ),
+                  title: Text(DashboardController.displayNameOf(name)),
+                  subtitle: Text(_widgetDescriptions[name] ?? ''),
+                  onTap: () => _setSelected(name, !selected),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Switch.adaptive(
+                        value: selected,
+                        onChanged: (enabled) => _setSelected(name, enabled),
+                      ),
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: Semantics(
+                          label: '拖动排序',
+                          child: SizedBox(
+                            width: 44,
+                            height: 48,
+                            child: Icon(
+                              Icons.drag_handle,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
     );
+  }
+
+  void _setSelected(String name, bool enabled) {
+    setState(() {
+      if (enabled) {
+        _selectedWidgets.add(name);
+      } else {
+        _selectedWidgets.remove(name);
+      }
+    });
   }
 
   void _toggleAll() {
@@ -128,115 +195,19 @@ class _EditDashboardPageState extends State<EditDashboardPage> {
     });
   }
 
-  Widget _buildWidgetItem(
-    BuildContext context,
-    String widgetName,
-    bool isSelected,
-  ) {
-    final primaryColor = context.primaryColor;
-    final theme = Theme.of(context);
-    final icon = _widgetIcons[widgetName] ?? CupertinoIcons.square_fill;
-    final description = _widgetDescriptions[widgetName] ?? '';
-    final foreground = isSelected ? primaryColor : theme.colorScheme.onSurface;
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () {
-          setState(() {
-            if (isSelected) {
-              _selectedWidgets.remove(widgetName);
-            } else {
-              _selectedWidgets.add(widgetName);
-            }
-          });
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? primaryColor.withValues(alpha: 0.08)
-                : theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSelected
-                  ? primaryColor
-                  : theme.colorScheme.outlineVariant,
-              width: isSelected ? 2 : 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? primaryColor.withValues(alpha: 0.14)
-                      : theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, size: 17, color: foreground),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      DashboardController.displayNameOf(widgetName),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: foreground,
-                      ),
-                    ),
-                    if (description.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Icon(
-                isSelected
-                    ? Icons.check_circle_rounded
-                    : Icons.radio_button_unchecked_rounded,
-                size: 20,
-                color: isSelected
-                    ? primaryColor
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _saveChanges() async {
+    if (_isLoading.value) return;
     _isLoading.value = true;
     try {
       final visible = _allWidgets
           .where((name) => _selectedWidgets.contains(name))
           .toList();
 
-      await controller.applyLocalDashboardLayout(visible);
-      Get.back();
+      await controller.applyLocalDashboardLayout(
+        visible,
+        allInOrder: _allWidgets,
+      );
+      if (mounted) Navigator.of(context).pop();
     } catch (_) {
       Get.snackbar('保存失败', '更新 Dashboard 配置失败，请重试');
     } finally {

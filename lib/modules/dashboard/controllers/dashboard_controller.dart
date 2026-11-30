@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/applog/app_log.dart';
+import 'package:moviepilot_mobile/modules/dashboard/controllers/dashboard_tools.dart';
 import 'package:moviepilot_mobile/modules/dashboard/models/statistic_model.dart';
 import 'package:moviepilot_mobile/modules/dashboard/models/schedule_model.dart';
 import 'package:moviepilot_mobile/modules/dashboard/models/schedule_progress_model.dart';
@@ -46,7 +47,7 @@ class DashboardController extends GetxController {
   static const _hyruleWidgetId = 'hyruleSubtitles';
 
   /// 可用的组件类型（顺序与 Web 端默认顺序一致）
-  static const List<String> availableWidgets = [
+  static final List<String> availableWidgets = [
     hyruleWidgetName,
     '存储空间',
     '媒体统计',
@@ -63,10 +64,11 @@ class DashboardController extends GetxController {
     '近期整理',
     '快捷操作',
     '系统信息',
+    for (final tool in DashboardTool.values) tool.label,
   ];
 
   /// 组件名称 → 本地/服务端配置 id
-  static const Map<String, String> widgetIdByName = {
+  static final Map<String, String> widgetIdByName = {
     hyruleWidgetName: _hyruleWidgetId,
     '存储空间': 'storage',
     '媒体统计': 'mediaStatistic',
@@ -83,6 +85,7 @@ class DashboardController extends GetxController {
     '近期整理': 'recentImports',
     '快捷操作': 'quickActions',
     '系统信息': 'systemInfo',
+    for (final tool in DashboardTool.values) tool.label: tool.id,
   };
 
   /// 配置 id → 组件名称
@@ -121,7 +124,13 @@ class DashboardController extends GetxController {
   /// 当前显示的组件列表
   final displayedWidgets = <String>[].obs;
   final hyruleRecent = Rxn<Map<String, dynamic>>();
-  bool _showHyrule = true;
+  final layoutReady = false.obs;
+  late final tools = DashboardTools(
+    appService,
+    apiClient,
+    talker,
+    (tool) => !isClosed && displayedWidgets.contains(tool.label),
+  );
   bool _loadingHyrule = false;
   String? _hyruleProfile;
   DateTime? _hyruleReadAt;
@@ -248,6 +257,7 @@ class DashboardController extends GetxController {
     if (!_hasLocalDashboardConfig) {
       _useDefaultConfig();
     }
+    layoutReady.value = true;
     await _loadRecommendSourcePreference();
     // 5. 根据开关获取对应数据
     _setupDataLoading();
@@ -898,7 +908,7 @@ class DashboardController extends GetxController {
     try {
       talker.info('开始刷新所有数据');
       _hyruleReadAt = null;
-      await _loadDataBasedOnConfig();
+      await _loadDataBasedOnConfig(forceTools: true);
       if (displayedWidgets.contains('我的媒体库')) {
         await mediaServerController.loadMediaLibraries();
       }
@@ -986,10 +996,10 @@ class DashboardController extends GetxController {
   }
 
   /// 根据开关配置更新displayedWidgets列表
-  void _updateDisplayedWidgets(DashboardConfigValue config) {
+  void _updateDisplayedWidgets(DashboardConfigValue config, Map localConfig) {
     final widgets = <String>[];
 
-    if (_showHyrule) widgets.add(hyruleWidgetName);
+    if (localConfig[_hyruleWidgetId] != false) widgets.add(hyruleWidgetName);
     // 根据配置添加显示的组件
     if (config.storage) widgets.add('存储空间');
     if (config.mediaStatistic) widgets.add('媒体统计');
@@ -1006,6 +1016,9 @@ class DashboardController extends GetxController {
     if (config.recentImports) widgets.add('近期整理');
     if (config.quickActions) widgets.add('快捷操作');
     if (config.systemInfo) widgets.add('系统信息');
+    for (final tool in DashboardTool.values) {
+      if (localConfig[tool.id] != false) widgets.add(tool.label);
+    }
 
     displayedWidgets.assignAll(widgets);
     talker.info('根据配置更新displayedWidgets: $widgets');
@@ -1035,14 +1048,16 @@ class DashboardController extends GetxController {
   void activateWidgets(Iterable<String> names) {
     final added = <String>{};
     for (final name in names) {
-      if (_activatedWidgets.add(name)) added.add(name);
+      if (displayedWidgets.contains(name) && _activatedWidgets.add(name)) {
+        added.add(name);
+      }
     }
     if (added.isEmpty) return;
     unawaited(_loadDataForWidgets(added));
   }
 
   /// 根据开关配置刷新数据，只覆盖已挂载过的组件
-  Future<void> _loadDataBasedOnConfig() async {
+  Future<void> _loadDataBasedOnConfig({bool forceTools = false}) async {
     if (_isLoadingDashboardData) {
       return;
     }
@@ -1050,16 +1065,25 @@ class DashboardController extends GetxController {
     try {
       await _loadDataForWidgets(
         displayedWidgets.where(_activatedWidgets.contains).toSet(),
+        forceTools: forceTools,
       );
     } finally {
       _isLoadingDashboardData = false;
     }
   }
 
-  Future<void> _loadDataForWidgets(Set<String> names) async {
+  Future<void> _loadDataForWidgets(
+    Set<String> names, {
+    bool forceTools = false,
+  }) async {
     if (names.isEmpty) return;
     try {
       final futures = <Future<void>>[];
+      for (final tool in DashboardTool.values) {
+        if (names.contains(tool.label)) {
+          futures.add(tools.refresh(tool, force: forceTools));
+        }
+      }
       if (names.contains(hyruleWidgetName)) futures.add(loadHyruleRecent());
       if (names.contains('CPU')) futures.add(loadCpuData());
       if (names.contains('网络流量')) futures.add(loadNetworkData());
@@ -1090,7 +1114,11 @@ class DashboardController extends GetxController {
   }
 
   Future<void> loadHyruleRecent({bool force = false}) async {
-    if (!_showHyrule || !appService.canManage || _loadingHyrule) return;
+    if (!displayedWidgets.contains(hyruleWidgetName) ||
+        !appService.canManage ||
+        _loadingHyrule) {
+      return;
+    }
     final profile = _profileKey();
     if (_hyruleProfile != profile) {
       _hyruleProfile = profile;
@@ -1165,8 +1193,26 @@ class DashboardController extends GetxController {
     memoryChartData.assignAll(list);
   }
 
-  Future<void> applyLocalDashboardLayout(List<String> orderedVisible) async {
-    _showHyrule = orderedVisible.contains(hyruleWidgetName);
+  /// 隐藏的卡片也保留排序，重新启用时回到原位置。
+  List<String> get orderedWidgetNames {
+    final saved =
+        dashboardOrder.value?.data.value ?? const <DashboardOrderItem>[];
+    return {
+      for (final item in saved)
+        if (widgetNameById[item.id] case final String name) name,
+      ...displayedWidgets,
+      ...availableWidgets,
+    }.toList();
+  }
+
+  Future<void> applyLocalDashboardLayout(
+    List<String> orderedVisible, {
+    List<String>? allInOrder,
+  }) async {
+    final localOptions = {
+      _hyruleWidgetId: orderedVisible.contains(hyruleWidgetName),
+      for (final tool in DashboardTool.values) tool.id: orderedVisible.contains(tool.label),
+    };
     final value = DashboardConfigValue(
       mediaStatistic: orderedVisible.contains('媒体统计'),
       scheduler: orderedVisible.contains('后台任务'),
@@ -1185,13 +1231,22 @@ class DashboardController extends GetxController {
       systemInfo: orderedVisible.contains('系统信息'),
     );
 
-    final orderItems = orderedVisible
+    final orderItems = (allInOrder ?? orderedVisible).toSet()
         .map(
           (name) => DashboardOrderItem(id: widgetIdByName[name] ?? '', key: ''),
         )
         .where((item) => item.id.isNotEmpty)
         .toList();
 
+    final profileKey = _profileKey();
+    await _saveLocalDashboardConfig(
+      profileKey: profileKey,
+      configValue: value,
+      localOptions: localOptions,
+      orderItems: orderItems,
+    );
+    if (isClosed || _profileKey() != profileKey) return;
+    _activatedWidgets.retainAll(orderedVisible);
     dashboardConfig.value = DashboardConfigModel(
       success: true,
       message: 'local',
@@ -1204,9 +1259,8 @@ class DashboardController extends GetxController {
       data: DashboardOrderData(value: orderItems),
     );
 
-    _updateDisplayedWidgets(value);
+    _updateDisplayedWidgets(value, localOptions);
     _updateWidgetsOrder(orderItems);
-    await _saveLocalDashboardConfig(configValue: value, orderItems: orderItems);
   }
 
   /// 根据排序结果更新displayedWidgets列表的顺序
@@ -1253,7 +1307,6 @@ class DashboardController extends GetxController {
       final configRaw = profile['config'];
       DashboardConfigValue? loadedConfigValue;
       if (configRaw is Map) {
-        _showHyrule = configRaw[_hyruleWidgetId] != false;
         loadedConfigValue = DashboardConfigValue.fromJson(
           Map<String, dynamic>.from(configRaw),
         );
@@ -1262,7 +1315,7 @@ class DashboardController extends GetxController {
           message: 'local',
           data: DashboardConfigData(value: loadedConfigValue),
         );
-        _updateDisplayedWidgets(loadedConfigValue);
+        _updateDisplayedWidgets(loadedConfigValue, configRaw);
         _hasLocalDashboardConfig = true;
       }
 
@@ -1292,8 +1345,10 @@ class DashboardController extends GetxController {
   }
 
   Future<void> _saveLocalDashboardConfig({
-    DashboardConfigValue? configValue,
-    List<DashboardOrderItem>? orderItems,
+    required String profileKey,
+    required DashboardConfigValue configValue,
+    required Map<String, bool> localOptions,
+    required List<DashboardOrderItem> orderItems,
   }) async {
     if (kIsWeb) return;
     try {
@@ -1306,26 +1361,22 @@ class DashboardController extends GetxController {
         profiles.addAll(existingProfiles.cast<String, dynamic>());
       }
       final profile = <String, dynamic>{};
-      final existingProfile = profiles[_profileKey()];
+      final existingProfile = profiles[profileKey];
       if (existingProfile is Map) {
         profile.addAll(existingProfile.cast<String, dynamic>());
       }
-      if (configValue != null) {
-        profile['config'] = {
-          ...configValue.toJson(),
-          _hyruleWidgetId: _showHyrule,
-        };
-        _hasLocalDashboardConfig = true;
-      }
-      if (orderItems != null) {
-        profile['order'] = orderItems.map((item) => item.toJson()).toList();
-      }
-      profiles[_profileKey()] = profile;
+      profile['config'] = {...configValue.toJson(), ...localOptions};
+      profile['order'] = orderItems.map((item) => item.toJson()).toList();
+      profiles[profileKey] = profile;
       data['version'] = _localConfigVersion;
       data['profiles'] = profiles;
-      await file.writeAsString(jsonEncode(data));
+      final pending = File('${file.path}.tmp');
+      await pending.writeAsString(jsonEncode(data), flush: true);
+      await pending.rename(file.path);
+      if (_profileKey() == profileKey) _hasLocalDashboardConfig = true;
     } catch (e, st) {
       talker.handle(e, stackTrace: st, message: '保存本地dashboard配置失败');
+      rethrow;
     }
   }
 

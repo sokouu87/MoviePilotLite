@@ -1,219 +1,351 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/applog/app_log.dart';
+import 'package:moviepilot_mobile/modules/multifunction/debug/dashboard_calendar_debug_api.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_calendar_models.dart';
-import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/services/ios_shared_session_service.dart';
-import 'package:moviepilot_mobile/utils/media_identity_util.dart';
+import 'package:moviepilot_mobile/services/server_api_version_service.dart';
 
-/// 订阅日历：基于用户 TV 订阅拉取各剧集播出信息，按日期时间轴展示
+typedef _CalendarSession = ({
+  String server,
+  String token,
+  bool administrator,
+  String username,
+  String profileName,
+});
+
 class SubscribeCalendarController extends GetxController {
-  final _apiClient = Get.find<ApiClient>();
-  final _appService = Get.find<AppService>();
-  final _log = Get.find<AppLog>();
+  SubscribeCalendarController({
+    this.loadOnReady = true,
+    DateTime Function()? now,
+    bool debugCalendarMock = const bool.fromEnvironment('DEBUG_CALENDAR_MOCK'),
+  }) : _now = now ?? DateTime.now,
+       _debugCalendarMock = debugCalendarMock;
 
-  final allItems = <CalendarEpisodeItem>[].obs;
+  final bool loadOnReady;
+  final DateTime Function() _now;
+  final bool _debugCalendarMock;
+  final _api = Get.find<ApiClient>();
+  final _app = Get.find<AppService>();
+  final _log = Get.find<AppLog>();
+  late final _debugApi = DashboardCalendarDebugApi(
+    client: _api,
+    now: _now,
+    enabled: _debugCalendarMock,
+  );
+
+  final allItems = <CalendarRelease>[].obs;
   final isLoading = false.obs;
+  final hasLoaded = false.obs;
   final errorText = RxnString();
 
-  /// 当前选中的剧集筛选：null = 全部，否则为 'tmdbId_season'
-  final selectedShowKey = RxnString();
+  _CalendarSession? _scope;
+  DateTime? _loadedAt;
+  String? _lastSignature;
+  String? _pendingSignature;
+  int _revision = 0;
+  Future<void>? _pending;
+  Map<String, List<CalendarRelease>> _bySeason = {};
+  final _details = <String, Future<Map<String, dynamic>>>{};
 
-  /// 是否隐藏已过期剧集（选中 = 隐藏，反选 = 显示全部）
-  final hideExpired = true.obs;
-
-  void toggleHideExpired() {
-    hideExpired.value = !hideExpired.value;
+  DateTime get today {
+    final now = _now().toLocal();
+    return DateTime(now.year, now.month, now.day);
   }
 
-  String? _getToken() =>
-      _appService.loginResponse?.accessToken ??
-      _appService.latestLoginProfileAccessToken ??
-      _apiClient.token;
+  _CalendarSession? get _currentSession {
+    if (!_app.canSubscribe) return null;
+    final login = _app.loginResponse;
+    final token =
+        login?.accessToken ?? _app.latestLoginProfileAccessToken ?? _api.token;
+    if (token == null || token.trim().isEmpty) return null;
+    final admin = _app.isSuperuser;
+    final profileName = admin
+        ? ''
+        : (_app.userInfo?.name ?? '').trim().toLowerCase();
+    var username = admin ? '' : (login?.userName ?? '').trim().toLowerCase();
+    if (!admin && username.isEmpty && profileName.isEmpty) {
+      username = (_app.currentStoredProfile?.username ?? '')
+          .trim()
+          .toLowerCase();
+    }
+    return (
+      server: (_api.baseUrl ?? '').trim().replaceFirst(RegExp(r'/+$'), ''),
+      token: token,
+      administrator: admin,
+      username: username,
+      profileName: profileName,
+    );
+  }
 
   @override
   void onReady() {
     super.onReady();
-    load();
+    if (loadOnReady) unawaited(load(force: false));
+  }
+
+  void notifyWidgetOpened() {
     if (Get.isRegistered<IosSharedSessionService>()) {
       Get.find<IosSharedSessionService>().reloadWidgets();
     }
   }
 
-  static String get _todayUtc =>
-      DateTime.now().toUtc().toIso8601String().substring(0, 10);
-
-  List<CalendarEpisodeItem> get _itemsFilteredByExpired {
-    final list = allItems.toList();
-    if (!hideExpired.value) return list;
-    final today = _todayUtc;
-    return list.where((e) {
-      if (e.airDate.isEmpty) return true;
-      return e.airDate.compareTo(today) >= 0;
-    }).toList();
+  void reset() {
+    _revision++;
+    _pending = null;
+    _scope = null;
+    _pendingSignature = null;
+    _lastSignature = null;
+    _loadedAt = null;
+    _bySeason = {};
+    _details.clear();
+    allItems.clear();
+    isLoading.value = false;
+    hasLoaded.value = false;
+    errorText.value = null;
   }
 
-  /// 可选的剧集列表（用于筛选下拉）
-  List<MapEntry<String, String>> get showOptions {
-    final keys = <String>{};
-    final names = <String, String>{};
-    for (final item in _itemsFilteredByExpired) {
-      final key = '${item.tmdbId}_${item.seasonNumber}';
-      if (!keys.contains(key)) {
-        keys.add(key);
-        names[key] = item.showName;
+  void subscriptionLoadFailed() {
+    final session = _currentSession;
+    if (session != _scope) reset();
+    if (session != null) errorText.value = '订阅列表加载失败，请重试';
+  }
+
+  Future<void> load({bool force = true}) => _start(null, force);
+
+  Future<void> loadFromSubscriptions(
+    List<Map<String, dynamic>> rows, {
+    bool force = false,
+  }) => _start(rows, force);
+
+  Map<String, CalendarSubscription> _jobs(
+    List<Map<String, dynamic>> rows,
+    _CalendarSession session,
+  ) {
+    final jobs = <String, CalendarSubscription>{};
+    for (final raw in rows) {
+      final owner = raw['username']?.toString().trim().toLowerCase() ?? '';
+      if (!session.administrator &&
+          (owner.isEmpty ||
+              (owner != session.username && owner != session.profileName))) {
+        continue;
       }
+      final sub = calendarSubscription(raw);
+      if (sub != null) jobs.putIfAbsent(sub.seasonKey, () => sub);
     }
-    final list = names.entries.toList();
-    list.sort((a, b) => (a.value).compareTo(b.value));
-    return list;
+    return jobs;
   }
 
-  /// 可见剧集：先按是否隐藏过期过滤，再按剧集筛选
-  List<CalendarEpisodeItem> get visibleItems {
-    var list = _itemsFilteredByExpired;
-    final key = selectedShowKey.value;
-    if (key != null && key.isNotEmpty) {
-      list = list.where((e) => '${e.tmdbId}_${e.seasonNumber}' == key).toList();
-    }
-    list.sort((a, b) {
-      final da = a.airDate;
-      final db = b.airDate;
-      if (da.isEmpty && db.isEmpty) return 0;
-      if (da.isEmpty) return 1;
-      if (db.isEmpty) return -1;
-      return da.compareTo(db);
-    });
-    return list;
-  }
+  String _signature(Map<String, CalendarSubscription> jobs) => jsonEncode([
+    for (final job in jobs.values)
+      [job.seasonKey, job.title, job.poster, job.year, job.tmdbId],
+  ]);
 
-  /// 按播出日期分组，用于时间轴同一天展示
-  List<MapEntry<String, List<CalendarEpisodeItem>>>
-  get visibleItemsGroupedByDate {
-    final list = visibleItems;
-    final map = <String, List<CalendarEpisodeItem>>{};
-    for (final item in list) {
-      final date = item.airDate.isEmpty ? '未定' : item.airDate;
-      map.putIfAbsent(date, () => []).add(item);
+  Future<void> _start(List<Map<String, dynamic>>? rows, bool force) {
+    final session = _currentSession;
+    if (_scope != session) reset();
+    if (session == null) {
+      errorText.value = '需要登录并具有订阅权限';
+      return Future.value();
     }
-    final entries = map.entries.toList();
-    entries.sort((a, b) {
-      if (a.key == '未定') return 1;
-      if (b.key == '未定') return -1;
-      return a.key.compareTo(b.key);
-    });
-    return entries;
-  }
-
-  Future<void> load() async {
+    _scope = session;
+    final jobs = rows == null ? null : _jobs(rows, session);
+    final signature = jobs == null ? null : _signature(jobs);
+    if (_pending != null && (jobs == null || signature == _pendingSignature)) {
+      return _pending!;
+    }
+    if (!force &&
+        _loadedAt != null &&
+        errorText.value == null &&
+        (signature == null || signature == _lastSignature) &&
+        _now().difference(_loadedAt!) < const Duration(minutes: 15)) {
+      return Future.value();
+    }
+    final revision = ++_revision;
+    _pendingSignature = signature;
+    _details.clear();
     isLoading.value = true;
     errorText.value = null;
-    allItems.clear();
-    selectedShowKey.value = null;
+    final pending = _collect(session, revision, jobs).whenComplete(() {
+      if (revision != _revision) return;
+      if (_scope != _currentSession) {
+        reset();
+        return;
+      }
+      isLoading.value = false;
+      _pending = null;
+    });
+    _pending = pending;
+    return pending;
+  }
+
+  bool _isCurrent(_CalendarSession session, int revision) =>
+      !isClosed && revision == _revision && session == _currentSession;
+
+  Future<void> _collect(
+    _CalendarSession session,
+    int revision,
+    Map<String, CalendarSubscription>? supplied,
+  ) async {
     try {
-      final token = _getToken();
-      if (token == null || token.isEmpty) {
-        errorText.value = '请先登录';
-        return;
-      }
-      final subscribes = await _fetchUserTvSubscribes(token);
-      if (subscribes.isEmpty) {
-        return;
-      }
-      for (final sub in subscribes) {
-        final tmdbId = sub.tmdbid;
-        final season = sub.season ?? 1;
-        if (tmdbId == null || tmdbId <= 0) continue;
-        try {
-          final episodes = await _fetchTmdbEpisodes(token, tmdbId, season);
-          final showName = sub.name ?? '剧集 $tmdbId';
-          final showPoster = sub.poster;
-          for (final ep in episodes) {
-            allItems.add(
-              CalendarEpisodeItem(
-                episode: ep,
-                showName: showName,
-                showPoster: showPoster,
-                tmdbId: tmdbId,
-                seasonNumber: season,
-              ),
-            );
+      final jobs =
+          supplied ??
+          _jobs(_list(await _get(session, '/api/v1/subscribe/')), session);
+      if (!_isCurrent(session, revision)) return;
+      _pendingSignature = _signature(jobs);
+      final result = {
+        for (final key in jobs.keys)
+          if (_bySeason.containsKey(key)) key: _bySeason[key]!,
+      };
+      final iterator = jobs.values.iterator;
+      var failed = 0;
+      Future<void> fetchNext() async {
+        while (_isCurrent(session, revision) && iterator.moveNext()) {
+          final sub = iterator.current;
+          try {
+            final items = await _releases(session, sub);
+            result[sub.seasonKey] = items;
+            if (allItems.isEmpty &&
+                items.isNotEmpty &&
+                _isCurrent(session, revision)) {
+              allItems.assignAll(items);
+            }
+          } catch (e, stack) {
+            failed++;
+            _log.handle(e, stackTrace: stack, message: '上映日历加载失败 ${sub.title}');
           }
-        } catch (e, st) {
-          _log.handle(
-            e,
-            stackTrace: st,
-            message: '获取剧集日历失败 ${sub.name ?? tmdbId}',
-          );
         }
       }
-    } catch (e, st) {
-      _log.handle(e, stackTrace: st, message: '订阅日历加载失败');
-      errorText.value = '请求失败，请稍后重试';
-    } finally {
-      isLoading.value = false;
-    }
-  }
 
-  void setShowFilter(String? key) {
-    selectedShowKey.value = key;
-  }
-
-  Future<List<SubscribeItem>> _fetchUserTvSubscribes(String token) async {
-    final response = await _apiClient.get<dynamic>(
-      '/api/v1/subscribe/',
-      token: token,
-    );
-    if (response.statusCode != null && response.statusCode! >= 400) {
-      throw Exception('订阅列表请求失败');
-    }
-    final list = _extractList(response.data);
-    final parsed = <SubscribeItem>[];
-    for (final raw in list) {
-      if (raw is Map<String, dynamic>) {
-        try {
-          final item = SubscribeItem.fromJson(normalizeSubscribeJson(raw));
-          final t = item.type?.trim().toLowerCase() ?? '';
-          if (t.contains('电视剧') || t.contains('tv') || t == 'tv') {
-            parsed.add(item);
-          }
-        } catch (_) {}
+      await Future.wait(
+        List.generate(math.min(jobs.length, 4), (_) => fetchNext()),
+      );
+      if (!_isCurrent(session, revision)) return;
+      _bySeason = result;
+      allItems.assignAll(result.values.expand((items) => items));
+      if (failed > 0) {
+        errorText.value = failed == jobs.length ? '日历加载失败，请重试' : '部分订阅加载失败，请重试';
       }
+      if (jobs.isEmpty || failed < jobs.length) {
+        hasLoaded.value = true;
+        _lastSignature = _pendingSignature;
+        _loadedAt = _now();
+      }
+    } catch (e, stack) {
+      if (!_isCurrent(session, revision)) return;
+      _log.handle(e, stackTrace: stack, message: '上映日历订阅列表加载失败');
+      subscriptionLoadFailed();
     }
-    return parsed;
   }
 
-  Future<List<TmdbEpisode>> _fetchTmdbEpisodes(
-    String token,
-    int tmdbId,
-    int season,
+  Future<List<CalendarRelease>> _releases(
+    _CalendarSession session,
+    CalendarSubscription sub,
   ) async {
-    final response = await _apiClient.get<dynamic>(
-      '/api/v1/tmdb/$tmdbId/$season',
-      token: token,
+    if (sub.kind == CalendarMediaKind.movie) {
+      final detail = await _detailsFor(session, sub);
+      return [
+        CalendarRelease(
+          subscription: sub,
+          day: releaseDay(detail['release_date']),
+          poster: sub.poster.isNotEmpty
+              ? sub.poster
+              : detail['poster_path']?.toString() ?? '',
+        ),
+      ];
+    }
+    var id = sub.tmdbId;
+    if (id == null) {
+      final detail = await _detailsFor(session, sub);
+      id = int.tryParse('${detail['tmdb_id']}');
+    }
+    if (id == null || id <= 0) return [];
+    final raw = await _get(
+      session,
+      '/api/v1/tmdb/$id/${sub.season}',
+      query: {
+        if (sub.episodeGroup.isNotEmpty) 'episode_group': sub.episodeGroup,
+      },
     );
-    if (response.statusCode != null && response.statusCode! >= 400) {
-      return [];
-    }
-    final list = _extractList(response.data);
-    final parsed = <TmdbEpisode>[];
-    for (final raw in list) {
-      if (raw is Map<String, dynamic>) {
-        try {
-          parsed.add(TmdbEpisode.fromJson(raw));
-        } catch (_) {}
-      }
-    }
-    return parsed;
+    return [for (final ep in _list(raw)) CalendarRelease.fromEpisode(sub, ep)];
   }
 
-  Iterable<dynamic> _extractList(dynamic raw) {
-    if (raw is List) return raw;
-    if (raw is Map<String, dynamic>) {
-      final data = raw['data'];
-      if (data is List) return data;
+  /// 平台信息在媒体详情中，只有可见剧目的卡片才加载。同一剧的各季、各集共用请求。
+  Future<Map<String, dynamic>> presentationFor(CalendarSubscription sub) {
+    final session = _currentSession;
+    if (session == null || session != _scope) return Future.value({});
+    return _detailsFor(session, sub);
+  }
+
+  Future<Map<String, dynamic>> _detailsFor(
+    _CalendarSession session,
+    CalendarSubscription sub,
+  ) {
+    return _details.putIfAbsent(sub.mediaKey, () async {
+      final v3 = await Get.find<ServerApiVersionService>().isV3();
+      final id = Uri.encodeComponent(sub.identity.id);
+      final path = v3 ? id : '${sub.identity.legacyKey.split(':').first}:$id';
+      final raw = await _get(
+        session,
+        '/api/v1/media/$path',
+        query: {
+          'type_name': sub.kind.label,
+          if (v3) 'media_source': sub.identity.source,
+        },
+      );
+      if (raw is! Map<String, dynamic>) throw const FormatException('媒体详情格式错误');
+      return raw;
+    });
+  }
+
+  Future<dynamic> _get(
+    _CalendarSession session,
+    String path, {
+    Map<String, dynamic>? query,
+  }) async {
+    if (session != _currentSession || isClosed) throw StateError('登录会话已变化');
+    // 固定请求开始时的服务器和凭据，切换账号时忽略旧结果。
+    final params = query == null || query.isEmpty ? null : query;
+    final response = _debugApi.enabled
+        ? await _debugApi.get(
+            path,
+            token: session.token,
+            username: session.username.isEmpty
+                ? session.profileName
+                : session.username,
+            queryParameters: params,
+          )
+        : await _api.get<dynamic>(
+            '${session.server}$path',
+            token: session.token,
+            queryParameters: params,
+            timeout: 22,
+          );
+    if (session != _currentSession || isClosed) throw StateError('登录会话已变化');
+    final status = response.statusCode ?? 0;
+    if (status < 200 || status >= 300) {
+      throw ApiHttpException(status, response.statusMessage);
     }
-    return const [];
+    final raw = response.data;
+    if (raw is Map && raw['success'] == false) {
+      throw const FormatException('日历数据请求失败');
+    }
+    return raw is Map && raw.containsKey('data') ? raw['data'] : raw;
+  }
+
+  List<Map<String, dynamic>> _list(dynamic raw) {
+    if (raw is! List) throw const FormatException('日历数据不是列表');
+    return raw.whereType<Map<String, dynamic>>().toList();
+  }
+
+  @override
+  void onClose() {
+    _revision++;
+    super.onClose();
   }
 }

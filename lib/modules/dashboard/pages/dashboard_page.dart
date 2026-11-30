@@ -35,6 +35,9 @@ import 'package:moviepilot_mobile/widgets/dashboard_scaffold.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 
 import '../controllers/dashboard_controller.dart';
+import '../controllers/dashboard_tools.dart';
+import '../widgets/dashboard_tool_section.dart';
+import 'edit_dashboard_page.dart';
 
 class DashboardPage extends GetView<DashboardController> {
   const DashboardPage({super.key, this.scrollController});
@@ -141,6 +144,11 @@ class DashboardPage extends GetView<DashboardController> {
       ),
       centerTitle: false,
       actions: [
+        IconButton(
+          tooltip: '编辑仪表盘',
+          icon: Icon(Icons.tune_rounded, size: 20, color: palette.mutedText),
+          onPressed: () => _editDashboard(context),
+        ),
         if (isSuperuser)
           Builder(
             builder: (context) {
@@ -198,6 +206,15 @@ class DashboardPage extends GetView<DashboardController> {
           child: _buildDashboardAvatar(avatarStr, palette),
         ),
       ],
+    );
+  }
+
+  void _editDashboard(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const EditDashboardPage(),
     );
   }
 
@@ -281,7 +298,7 @@ class DashboardPage extends GetView<DashboardController> {
         if (visible.contains('快捷操作') && isSuperuser)
           _DashboardSection(
             id: 'quick-actions',
-            widgetNames: const {},
+            widgetNames: const {'快捷操作'},
             child: _buildOpenSection(
               title: '快捷操作',
               child: const QuickActionsWidget(),
@@ -385,19 +402,43 @@ class DashboardPage extends GetView<DashboardController> {
               showBorder: false,
             ),
           ),
+        for (final tool in DashboardTool.values)
+          if (visible.contains(tool.label) && controller.tools.canDisplay(tool))
+            _DashboardSection(
+              id: tool.id,
+              widgetNames: {tool.label},
+              child: DashboardToolSection(
+                tool: tool,
+                controller: controller.tools,
+              ),
+            ),
       ];
       // 配置（本地或服务端）还没读到时 displayedWidgets 为空，先给一个
       // 与默认布局同构的骨架页，避免首屏出现整页空白。
       if (sections.isEmpty) {
         return SliverToBoxAdapter(
           child: ConstrainedPageContent(
-            child: const DashboardFirstPaintSkeleton(),
+            child: controller.layoutReady.value
+                ? Center(
+                    child: TextButton(
+                      onPressed: () => _editDashboard(context),
+                      child: const Text('选择要显示的仪表盘控件'),
+                    ),
+                  )
+                : const DashboardFirstPaintSkeleton(),
           ),
         );
       }
+      // 状态和媒体浏览共用区块；按其中最靠前的可见成员定位，一次只渲染一个区块。
+      final ordered = controller.dashboardOrder.value == null
+          ? sections
+          : {
+              for (final name in controller.displayedWidgets)
+                ...sections.where((section) => section.widgetNames.contains(name)),
+            }.toList();
       return SliverList(
         delegate: SliverChildListDelegate([
-          for (final section in sections)
+          for (final section in ordered)
             _DashboardSectionActivator(
               key: ValueKey(section.id),
               controller: controller,
