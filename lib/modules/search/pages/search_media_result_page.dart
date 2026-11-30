@@ -254,7 +254,7 @@ class SearchMediaResultPage extends GetView<SearchMediaController> {
     final labels = [
       media.isEmpty ? '媒体' : '媒体 $media',
       controller.area == 'title' ? '标题' : 'IMDB',
-      controller.sites.isEmpty ? '默认站点' : '站点 ${controller.sites.length} 个',
+      controller.sites.isEmpty ? '未选站点' : '站点 ${controller.sites.length} 个',
       type.isEmpty ? '类型' : '类型 $type',
       if (controller.year.isNotEmpty) '年份 ${controller.year}',
       if (controller.season case final season? when season.isNotEmpty)
