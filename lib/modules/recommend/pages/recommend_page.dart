@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -14,10 +15,16 @@ import '../models/recommend_feed.dart';
 import '../widgets/recommend_item_card.dart';
 
 class RecommendPage extends StatefulWidget {
-  const RecommendPage({super.key, this.scrollController, this.feed});
+  const RecommendPage({
+    super.key,
+    this.scrollController,
+    this.feed,
+    this.floatingBarInset = 0,
+  });
 
   final ScrollController? scrollController;
   final RecommendFeed? feed;
+  final double floatingBarInset;
 
   @override
   State<RecommendPage> createState() => _RecommendPageState();
@@ -30,7 +37,6 @@ class _RecommendPageState extends State<RecommendPage>
   static const _gridSpacing = 12.0;
   static const _posterAspectRatio = 2 / 3;
   static const _tabFontSize = 13.0;
-  static const _tabBarPadding = 8.0;
   static const _prefetchExtent = 280.0;
 
   final _wallStorage = PageStorageBucket();
@@ -47,9 +53,9 @@ class _RecommendPageState extends State<RecommendPage>
   @override
   void initState() {
     super.initState();
-    _tabsController = TabController(length: _tabs.length, vsync: this);
+    _tabsController = TabController(length: _tabs.length, vsync: this)
+      ..addListener(_selectTab);
     _feed = widget.feed ?? Get.find<RecommendController>().feed;
-    _activateTab(_tab);
   }
 
   @override
@@ -58,7 +64,7 @@ class _RecommendPageState extends State<RecommendPage>
     if (widget.feed != oldWidget.feed) {
       _feed = widget.feed ?? Get.find<RecommendController>().feed;
       _pagination.clear();
-      _activateTab(_tab);
+      if (_visible) _activateTab(_tab);
     }
   }
 
@@ -67,7 +73,11 @@ class _RecommendPageState extends State<RecommendPage>
     super.didChangeDependencies();
     _visible =
         Visibility.of(context) && (ModalRoute.isCurrentOf(context) ?? true);
-    if (!_visible) _pagination[_tab]!.approachingEnd = false;
+    if (_visible) {
+      _activateTab(_tab);
+    } else {
+      _pagination[_tab]?.approachingEnd = false;
+    }
   }
 
   @override
@@ -83,17 +93,18 @@ class _RecommendPageState extends State<RecommendPage>
     unawaited(_feed.ensureLoaded(tab));
   }
 
-  void _selectTab(int index) {
-    final tab = _tabs[index];
+  void _selectTab() {
+    final tab = _tabs[_tabsController.index];
     if (tab == _tab) return;
     if (_wallController.hasClients) {
       final position = _wallController.position;
       // 惯性滚动期间切换也要保存，常规滚动只在结束时写入 PageStorage。
+      if (position.isScrollingNotifier.value) position.jumpTo(position.pixels);
       _wallStorage.writeState(position.context.storageContext, position.pixels);
     }
-    _pagination[_tab]!.approachingEnd = false;
+    _pagination[_tab]?.approachingEnd = false;
     setState(() => _tab = tab);
-    _activateTab(tab);
+    if (_visible) _activateTab(tab);
   }
 
   bool _onWallScroll(RecommendFeedTab tab, ScrollNotification notification) {
@@ -183,80 +194,173 @@ class _RecommendPageState extends State<RecommendPage>
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final width =
-        MediaQuery.sizeOf(context).width -
-        MediaQuery.paddingOf(context).horizontal;
-    final tabPadding = width < 350 ? 4.0 : 8.0;
+    final theme = Theme.of(context);
+    final ios = theme.platform == TargetPlatform.iOS;
     final fontSize = MediaQuery.textScalerOf(context).scale(_tabFontSize);
-    final fullLabelsWidth = _tabs.fold<double>(
-      2 * _tabBarPadding,
-      (total, tab) =>
-          total +
-          math.max(
-            kMinInteractiveDimension,
-            tab.label.length * fontSize + 2 * tabPadding,
-          ),
+    final hitHeight = math.max(
+      ios ? 44.0 : kMinInteractiveDimension,
+      fontSize * 1.5 + 16,
     );
-    final compactLabels = width < fullLabelsWidth;
-    final tabHeight = math.max(kMinInteractiveDimension, fontSize * 1.5 + 16);
-    final tabBar = TabBar(
-      controller: _tabsController,
-      onTap: _selectTab,
-      isScrollable: true,
-      tabAlignment: TabAlignment.start,
-      padding: const EdgeInsets.symmetric(horizontal: _tabBarPadding),
-      labelPadding: EdgeInsets.symmetric(horizontal: tabPadding),
-      labelColor: colorScheme.primary,
-      unselectedLabelColor: colorScheme.onSurfaceVariant,
-      labelStyle: const TextStyle(
-        fontSize: _tabFontSize,
-        fontWeight: FontWeight.w700,
-      ),
-      unselectedLabelStyle: const TextStyle(
-        fontSize: _tabFontSize,
-        fontWeight: FontWeight.w500,
-      ),
-      indicatorColor: colorScheme.primary,
-      indicatorSize: TabBarIndicatorSize.label,
-      tabs: [
-        for (final tab in _tabs)
-          Tab(
-            height: tabHeight,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: kMinInteractiveDimension - 2 * tabPadding,
-              ),
-              child: Text(
-                compactLabels ? _compactTabLabel(tab) : tab.label,
-                semanticsLabel: tab.label,
-                textAlign: TextAlign.center,
-                maxLines: 1,
+    final barHeight = math.max(ios ? 34.0 : 40.0, fontSize * 1.5 + 8);
+    final navInset =
+        MediaQuery.paddingOf(context).bottom + widget.floatingBarInset;
+    final wallInset = navInset + hitHeight;
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PageStorage(
+              bucket: _wallStorage,
+              child: ListenableBuilder(
+                listenable: _feed,
+                builder: (context, _) => TabBarView(
+                  controller: _tabsController,
+                  children: [
+                    for (final tab in _tabs)
+                      _pagination.containsKey(tab)
+                          ? _buildWall(context, tab, wallInset)
+                          : const Center(
+                              child: CircularProgressIndicator.adaptive(),
+                            ),
+                  ],
+                ),
               ),
             ),
-          ),
-      ],
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: navInset,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 540),
+                  child: _buildTabBar(
+                    context,
+                    ios,
+                    fontSize,
+                    hitHeight,
+                    barHeight,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        toolbarHeight: 0,
-        bottom: PreferredSize(
-          preferredSize: tabBar.preferredSize,
-          child: SafeArea(top: false, bottom: false, child: tabBar),
-        ),
+  }
+
+  Widget _buildTabBar(
+    BuildContext context,
+    bool ios,
+    double fontSize,
+    double hitHeight,
+    double barHeight,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    const radius = 32.0;
+    const rounded = BorderRadius.all(Radius.circular(radius));
+    final track = DecoratedBox(
+      decoration: BoxDecoration(
+        color: ios
+            ? colors.surface.withValues(alpha: 0.82)
+            : colors.surfaceContainerHigh,
+        borderRadius: rounded,
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.6)),
       ),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: PageStorage(
-          bucket: _wallStorage,
-          child: ListenableBuilder(
-            listenable: _feed,
-            builder: (context, _) => _buildWall(context, _tab),
-          ),
-        ),
-      ),
+      child: const SizedBox.expand(),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth - 4;
+        double labelWidth(String label) => math.max(
+          ios ? 44.0 : kMinInteractiveDimension,
+          label.length * fontSize + 12,
+        );
+        final compact =
+            _tabs.fold(0.0, (sum, t) => sum + labelWidth(t.label)) > width;
+        final labels = [
+          for (final tab in _tabs) compact ? _compactTabLabel(tab) : tab.label,
+        ];
+        final widths = labels.map(labelWidth).toList();
+        final spare = math.max(
+          0.0,
+          (width - widths.fold(0.0, (a, b) => a + b)) / _tabs.length,
+        );
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              height: barHeight,
+              child: ios
+                  ? ClipRRect(
+                      borderRadius: rounded,
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                        child: track,
+                      ),
+                    )
+                  : track,
+            ),
+            Material(
+              type: MaterialType.transparency,
+              child: TabBar(
+                controller: _tabsController,
+                isScrollable: true,
+                tabAlignment: TabAlignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                labelPadding: EdgeInsets.zero,
+                dividerHeight: 0,
+                dividerColor: Colors.transparent,
+                labelColor: colors.onSurface,
+                unselectedLabelColor: ios
+                    ? colors.onSurface
+                    : colors.onSurfaceVariant,
+                labelStyle: const TextStyle(
+                  fontSize: _tabFontSize,
+                  fontWeight: FontWeight.w700,
+                ),
+                unselectedLabelStyle: const TextStyle(
+                  fontSize: _tabFontSize,
+                  fontWeight: FontWeight.w500,
+                ),
+                indicator: BoxDecoration(
+                  color: ios
+                      ? colors.onSurface.withValues(alpha: 0.09)
+                      : Color.alphaBlend(
+                          colors.primary.withValues(alpha: 0.2),
+                          colors.surfaceContainerHigh,
+                        ),
+                  borderRadius: rounded,
+                ),
+                indicatorPadding: EdgeInsets.symmetric(
+                  vertical: (hitHeight - barHeight) / 2 + 2,
+                ),
+                indicatorSize: TabBarIndicatorSize.tab,
+                splashBorderRadius: rounded,
+                tabs: [
+                  for (final tab in _tabs)
+                    Tab(
+                      height: hitHeight,
+                      child: SizedBox(
+                        width: widths[tab.index] + spare,
+                        child: Text(
+                          labels[tab.index],
+                          semanticsLabel: tab.label,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -266,17 +370,16 @@ class _RecommendPageState extends State<RecommendPage>
     _ => tab.label,
   };
 
-  Widget _buildWall(BuildContext context, RecommendFeedTab tab) {
+  Widget _buildWall(
+    BuildContext context,
+    RecommendFeedTab tab,
+    double bottomInset,
+  ) {
     final paging = _pagination[tab]!;
     final items = _feed.itemsFor(tab);
     final loading = _feed.loadingFor(tab);
     final error = _feed.errorFor(tab);
     final hasMore = _feed.hasMoreFor(tab);
-    final bottomInset = math.max(
-      MediaQuery.paddingOf(context).bottom,
-      MediaQuery.viewPaddingOf(context).bottom +
-          (widget.scrollController == null ? 0 : 74),
-    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -292,7 +395,7 @@ class _RecommendPageState extends State<RecommendPage>
         _schedulePagination(
           tab,
           paging,
-          underfilled: gridHeight + 12 < constraints.maxHeight,
+          underfilled: gridHeight + 12 < constraints.maxHeight - bottomInset,
         );
 
         final retry = hasMore
@@ -309,7 +412,7 @@ class _RecommendPageState extends State<RecommendPage>
             onNotification: (notification) => _onWallScroll(tab, notification),
             child: CustomScrollView(
               key: PageStorageKey(tab),
-              controller: _wallController,
+              controller: tab == _tab ? _wallController : null,
               primary: false,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -353,7 +456,7 @@ class _RecommendPageState extends State<RecommendPage>
                       itemBuilder: (context, index) {
                         final item = items[index];
                         final mediaKey = item.mediaKey;
-                        if (mediaKey.isNotEmpty) {
+                        if (tab == _tab && _visible && mediaKey.isNotEmpty) {
                           Get.find<SubscribeService>().prefetchSubscribeStatus(
                             mediaKey,
                             season: item.season,

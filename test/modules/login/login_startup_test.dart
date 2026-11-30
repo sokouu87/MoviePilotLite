@@ -1,6 +1,7 @@
 import 'package:altman_totp/services/totp_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:moviepilot_mobile/modules/main_tab.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/login/controllers/login_controller.dart';
@@ -81,7 +82,7 @@ void main() {
   const scenarios = [
     (
       name: '同账号授权推荐缓存',
-      tab: kRecommendTabIndex,
+      tab: 1,
       allowed: true,
       cacheUser: 1,
       cacheServer: _server,
@@ -90,7 +91,7 @@ void main() {
     ),
     (
       name: '缓存属于另一用户',
-      tab: kRecommendTabIndex,
+      tab: 1,
       allowed: true,
       cacheUser: 2,
       cacheServer: _server,
@@ -99,7 +100,7 @@ void main() {
     ),
     (
       name: '缓存属于另一地址',
-      tab: kRecommendTabIndex,
+      tab: 1,
       allowed: true,
       cacheUser: 1,
       cacheServer: '$_server/other',
@@ -108,7 +109,7 @@ void main() {
     ),
     (
       name: '发现权限关闭',
-      tab: kRecommendTabIndex,
+      tab: 1,
       allowed: false,
       cacheUser: 1,
       cacheServer: _server,
@@ -116,7 +117,7 @@ void main() {
       fast: false,
     ),
     (
-      name: '上次停留在其他页',
+      name: '上次停留在仪表盘',
       tab: 0,
       allowed: true,
       cacheUser: 1,
@@ -125,8 +126,17 @@ void main() {
       fast: false,
     ),
     (
+      name: '旧版探索编号恢复到第二位且仍须探测网络',
+      tab: 2,
+      allowed: true,
+      cacheUser: 1,
+      cacheServer: _server,
+      cacheAge: 0,
+      fast: false,
+    ),
+    (
       name: '榜单缓存已过期',
-      tab: kRecommendTabIndex,
+      tab: 1,
       allowed: true,
       cacheUser: 1,
       cacheServer: _server,
@@ -192,10 +202,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       final login = Get.find<LoginController>();
+      final expectedPosition = const [0, 2, 1, 3, 4][scenario.tab];
       if (scenario.fast) {
         expect(auth.probes, isEmpty);
         expect(app.hasRecommendSession, isTrue);
-        expect(find.text('启动标签 ${scenario.tab}'), findsOneWidget);
+        expect(find.text('启动标签 $expectedPosition'), findsOneWidget);
         expect(image.loads, 1);
         expect(tester.takeException(), isNull);
       } else {
@@ -211,9 +222,30 @@ void main() {
         await tester.pumpAndSettle();
         expect(auth.probes, hasLength(2));
         expect(login.connectFailed.value, isFalse);
-        expect(find.text('启动标签 ${scenario.tab}'), findsOneWidget);
+        expect(find.text('启动标签 $expectedPosition'), findsOneWidget);
         expect(image.loads, 1);
       }
     });
   }
+
+  test('主导航显示顺序与旧版设置双向兼容', () {
+    expect(MainTab.values.map((tab) => tab.label), [
+      '仪表盘',
+      '探索',
+      '推荐',
+      '更多',
+      '搜索',
+    ]);
+    for (final (oldId, tab) in [
+      (0, MainTab.dashboard),
+      (1, MainTab.recommend),
+      (2, MainTab.discover),
+      (3, MainTab.more),
+      (4, MainTab.search),
+    ]) {
+      expect(MainTab.fromPreference(oldId), tab);
+      expect(tab.preferenceId, oldId);
+    }
+    expect(MainTab.fromPreference(null), isNull);
+  });
 }

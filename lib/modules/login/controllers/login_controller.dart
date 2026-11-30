@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 import 'package:get/get.dart';
 import 'package:altman_totp/services/totp_service.dart';
+import 'package:moviepilot_mobile/modules/main_tab.dart';
 import 'package:moviepilot_mobile/utils/image_util.dart';
 import 'package:moviepilot_mobile/modules/recommend/services/recommend_feed_cache.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
@@ -201,7 +202,7 @@ class LoginController extends GetxController {
       final lastIndex = await _loadLastTabIndex();
       // 推荐可以直接从这个账号的本地榜单恢复；其他页面仍沿用连接失败重试。
       final canShowCachedWall =
-          lastIndex == kRecommendTabIndex &&
+          lastIndex == MainTab.recommend.index &&
           Get.find<AppService>().profileCanDiscover(latestProfile) &&
           await RecommendFeedCache.hasUsableFirstPage(
             server: latestProfile.server,
@@ -445,10 +446,7 @@ class LoginController extends GetxController {
   Future<int?> _loadLastTabIndex() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final stored = prefs.getInt(kIndexLastTabKey);
-      if (stored == null) return null;
-      final clamped = stored.clamp(0, kIndexMaxTab);
-      return clamped;
+      return MainTab.fromPreference(prefs.getInt(kIndexLastTabKey))?.index;
     } catch (_) {
       return null;
     }

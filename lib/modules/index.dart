@@ -6,6 +6,7 @@ import 'package:moviepilot_mobile/modules/dashboard/controllers/dashboard_contro
 import 'package:moviepilot_mobile/modules/dashboard/pages/dashboard_page.dart';
 import 'package:moviepilot_mobile/modules/discover/controllers/discover_controller.dart';
 import 'package:moviepilot_mobile/modules/discover/pages/discover_page.dart';
+import 'package:moviepilot_mobile/modules/main_tab.dart';
 import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
 import 'package:moviepilot_mobile/modules/multifunction/pages/multifunction_page.dart';
 import 'package:moviepilot_mobile/modules/plugin/controllers/plugin_controller.dart';
@@ -29,6 +30,8 @@ class Index extends StatefulWidget {
 }
 
 class _IndexState extends State<Index> {
+  static const _floatingBarHeight = 58.0;
+  static const _floatingBarOffset = 16.0;
   final _appService = Get.find<AppService>();
   final _widgetNavigationService = Get.find<IosWidgetNavigationService>();
   // Stable key so the tab body's element (and its page states/contexts) is
@@ -36,7 +39,7 @@ class _IndexState extends State<Index> {
   // floating bottom bar and the bare stack (e.g. when hiding the nav bar).
   final _tabBodyKey = GlobalKey();
   late final List<ScrollController> _tabScrollControllers;
-  int _selectedIndex = 0;
+  MainTab _selectedTab = MainTab.dashboard;
   bool _initialIndexApplied = false;
   bool _restoreSuppressed = false;
   ScrollController? _activeScrollController;
@@ -44,30 +47,11 @@ class _IndexState extends State<Index> {
 
   /// 已经构建过的 Tab 下标：IndexedStack 会同时 build 与 layout 所有子页，
   /// 只把访问过的 Tab 真正放进去，其余用占位，避免启动时五个页面一起拉数据。
-  final Set<int> _builtTabs = {};
-
-  List<String> get _labels => ['仪表盘', '推荐', '探索', '更多', '搜索'];
-  List<IconData> get _icons => [
-    Icons.home_outlined,
-    Icons.movie_outlined,
-    Icons.explore_outlined,
-    Icons.grid_view_outlined,
-    Icons.search_rounded,
-  ];
-  List<IconData> get _selectedIcons => [
-    Icons.home_rounded,
-    Icons.movie_rounded,
-    Icons.explore_rounded,
-    Icons.grid_view_rounded,
-    Icons.search_rounded,
-  ];
+  final Set<MainTab> _builtTabs = {};
 
   List<NativeGlassNavBarItem> get _nativeTabs => [
-    NativeGlassNavBarItem(label: _labels[0], symbol: 'house.fill'),
-    NativeGlassNavBarItem(label: _labels[1], symbol: 'film.fill'),
-    NativeGlassNavBarItem(label: _labels[2], symbol: 'safari.fill'),
-    NativeGlassNavBarItem(label: _labels[3], symbol: 'square.grid.2x2.fill'),
-    NativeGlassNavBarItem(label: _labels[4], symbol: 'magnifyingglass'),
+    for (final tab in MainTab.values)
+      NativeGlassNavBarItem(label: tab.label, symbol: tab.symbol),
   ];
 
   @override
@@ -75,7 +59,7 @@ class _IndexState extends State<Index> {
     super.initState();
     _supportsNativeGlassNavBar = LiquidGlassHelper.isLiquidGlassSupported();
     _tabScrollControllers = List.generate(
-      kIndexMaxTab + 1,
+      MainTab.values.length,
       (_) => ScrollController(),
     );
     _applyInitialIndex();
@@ -118,13 +102,17 @@ class _IndexState extends State<Index> {
   void _applyInitialIndex() {
     final raw = widget.initialIndex;
     if (raw != null) {
-      _selectedIndex = raw.clamp(0, kIndexMaxTab);
+      _selectedTab = MainTab.values[raw.clamp(0, MainTab.values.length - 1)];
       _initialIndexApplied = true;
       return;
     }
     final args = Get.arguments;
     if (args is Map && args['initialIndex'] is int) {
-      _selectedIndex = (args['initialIndex'] as int).clamp(0, kIndexMaxTab);
+      _selectedTab =
+          MainTab.values[(args['initialIndex'] as int).clamp(
+            0,
+            MainTab.values.length - 1,
+          )];
       _initialIndexApplied = true;
     }
   }
@@ -132,24 +120,24 @@ class _IndexState extends State<Index> {
   Future<void> _restoreSelectedIndex() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final stored = prefs.getInt(kIndexLastTabKey);
+      final stored = MainTab.fromPreference(prefs.getInt(kIndexLastTabKey));
       if (stored == null) return;
       if (_restoreSuppressed) return;
-      final clamped = _coerceAllowedTab(stored.clamp(0, kIndexMaxTab));
-      if (clamped == _selectedIndex) return;
+      final allowed = _coerceAllowedTab(stored);
+      if (allowed == _selectedTab) return;
       if (!mounted) return;
       setState(() {
-        _selectedIndex = clamped;
+        _selectedTab = allowed;
       });
     } catch (_) {
       // ignore restore failures
     }
   }
 
-  Future<void> _persistSelectedIndex(int index) async {
+  Future<void> _persistSelectedTab(MainTab tab) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(kIndexLastTabKey, index);
+      await prefs.setInt(kIndexLastTabKey, tab.preferenceId);
     } catch (_) {
       // ignore persist failures
     }
@@ -157,42 +145,35 @@ class _IndexState extends State<Index> {
 
   void _stopCurrentScrollMomentum() {
     final controller = _activeScrollController;
-    if (controller != null && controller.hasClients) {
-      controller.animateTo(
-        controller.offset,
-        duration: Duration.zero,
-        curve: Curves.linear,
-      );
+    if (controller != null &&
+        controller.hasClients &&
+        controller.position.isScrollingNotifier.value) {
+      controller.jumpTo(controller.offset);
     }
   }
 
-  bool _canOpenTab(int index) {
-    switch (index) {
-      case kRecommendTabIndex:
-      case 2:
+  bool _canOpenTab(MainTab tab) {
+    switch (tab) {
+      case MainTab.recommend:
+      case MainTab.discover:
         return _appService.canDiscovery;
-      case 4:
+      case MainTab.search:
         return _appService.canBrowseMediaCatalog;
       default:
         return true;
     }
   }
 
-  int _coerceAllowedTab(int index) {
-    if (_canOpenTab(index)) return index;
-    for (final candidate in const [0, 3, 1, 2, 4]) {
-      if (_canOpenTab(candidate)) return candidate;
-    }
-    return 0;
-  }
+  MainTab _coerceAllowedTab(MainTab tab) =>
+      _canOpenTab(tab) ? tab : MainTab.dashboard;
 
-  void _showTabPermissionDenied(int index) {
-    switch (index) {
-      case kRecommendTabIndex:
-      case 2:
+  void _showTabPermissionDenied(MainTab tab) {
+    switch (tab) {
+      case MainTab.recommend:
+      case MainTab.discover:
         ToastUtil.info('当前帐号无发现内容权限');
         return;
-      case 4:
+      case MainTab.search:
         ToastUtil.info('请先登录');
         return;
       default:
@@ -200,67 +181,72 @@ class _IndexState extends State<Index> {
     }
   }
 
-  void _handleTabTap(int index) {
+  void _handleTabTap(MainTab tab) {
     _restoreSuppressed = true;
     _stopCurrentScrollMomentum();
-    if (!_canOpenTab(index)) {
-      _showTabPermissionDenied(index);
+    if (!_canOpenTab(tab)) {
+      _showTabPermissionDenied(tab);
       return;
     }
-    if (index != _selectedIndex) {
-      if (_selectedIndex == kIndexMaxTab) {
+    if (tab != _selectedTab) {
+      if (_selectedTab == MainTab.search) {
         Get.find<SearchIndexController>().focusNode.unfocus();
       }
-      setState(() => _selectedIndex = index);
-      _persistSelectedIndex(index);
+      setState(() => _selectedTab = tab);
+      _persistSelectedTab(tab);
     }
-    if (index == kIndexMaxTab) {
+    if (tab == MainTab.search) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _selectedIndex == kIndexMaxTab) {
+        if (mounted && _selectedTab == MainTab.search) {
           Get.find<SearchIndexController>().requestSearchBarFocus();
         }
       });
     }
-    if (index == 3 && Get.isRegistered<MultifunctionController>()) {
+    if (tab == MainTab.more && Get.isRegistered<MultifunctionController>()) {
       Get.find<MultifunctionController>().refreshDashboard();
     }
   }
 
   void _onTabTap(int index) {
-    final before = _selectedIndex;
-    _handleTabTap(index);
-    if (before == _selectedIndex) {
+    final before = _selectedTab;
+    _handleTabTap(MainTab.values[index]);
+    if (before == _selectedTab) {
       setState(() {});
     }
   }
 
-  Widget _buildTabBody(int coercedIndex) {
-    _activeScrollController = _tabScrollControllers[coercedIndex];
-    _builtTabs.add(coercedIndex);
+  Widget _buildTabBody(MainTab activeTab, {bool floatingBar = false}) {
+    _activeScrollController = _tabScrollControllers[activeTab.index];
+    _builtTabs.add(activeTab);
     return IndexedStack(
       key: _tabBodyKey,
-      index: coercedIndex,
-      children: List.generate(
-        kIndexMaxTab + 1,
-        (index) => _builtTabs.contains(index)
-            ? _buildTabPage(index)
-            : const SizedBox.shrink(),
-      ),
+      index: activeTab.index,
+      children: [
+        for (final tab in MainTab.values)
+          _builtTabs.contains(tab)
+              ? _buildTabPage(tab, floatingBar)
+              : const SizedBox.shrink(),
+      ],
     );
   }
 
-  Widget _buildTabPage(int index) {
-    final scrollController = _tabScrollControllers[index];
-    switch (index) {
-      case 0:
+  Widget _buildTabPage(MainTab tab, bool floatingBar) {
+    final scrollController = _tabScrollControllers[tab.index];
+    switch (tab) {
+      case MainTab.dashboard:
         return DashboardPage(scrollController: scrollController);
-      case kRecommendTabIndex:
-        return RecommendPage(scrollController: scrollController);
-      case 2:
+      case MainTab.recommend:
+        return RecommendPage(
+          scrollController: scrollController,
+          floatingBarInset: floatingBar
+              ? _floatingBarHeight + _floatingBarOffset
+              : 0,
+        );
+      case MainTab.discover:
         return DiscoverPage(scrollController: scrollController);
-      case 3:
+      case MainTab.more:
         return MultifunctionPage(scrollController: scrollController);
-      default:
+      case MainTab.search:
         return SearchIndexPage(scrollController: scrollController);
     }
   }
@@ -274,7 +260,7 @@ class _IndexState extends State<Index> {
       showIcon: false,
       layout: BottomBarLayout(
         width: barWidth,
-        offset: 16,
+        offset: _floatingBarOffset,
         borderRadius: BorderRadius.circular(28),
         clip: Clip.none,
         fit: StackFit.expand,
@@ -297,17 +283,17 @@ class _IndexState extends State<Index> {
         ),
       ),
       child: SizedBox(
-        height: 58,
+        height: _floatingBarHeight,
         child: Row(
           children: [
-            for (var index = 0; index <= kIndexMaxTab; index++)
+            for (final tab in MainTab.values)
               Expanded(
                 child: _FloatingTabItem(
-                  label: _labels[index],
-                  icon: _icons[index],
-                  selectedIcon: _selectedIcons[index],
-                  selected: _selectedIndex == index,
-                  onTap: () => _onTabTap(index),
+                  label: tab.label,
+                  icon: tab.icon,
+                  selectedIcon: tab.selectedIcon,
+                  selected: _selectedTab == tab,
+                  onTap: () => _onTabTap(tab.index),
                 ),
               ),
           ],
@@ -318,26 +304,25 @@ class _IndexState extends State<Index> {
 
   @override
   Widget build(BuildContext context) {
-    final coercedIndex = _coerceAllowedTab(_selectedIndex);
-    if (coercedIndex != _selectedIndex) {
+    final allowedTab = _coerceAllowedTab(_selectedTab);
+    if (allowedTab != _selectedTab) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(() {
-          _selectedIndex = coercedIndex;
+          _selectedTab = allowedTab;
         });
-        _persistSelectedIndex(coercedIndex);
+        _persistSelectedTab(allowedTab);
       });
     }
 
     return FutureBuilder<bool>(
       future: _supportsNativeGlassNavBar,
       builder: (context, snapshot) {
-        final tabBody = _buildTabBody(coercedIndex);
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Scaffold(
             backgroundColor: Colors.transparent,
             extendBody: true,
-            body: tabBody,
+            body: _buildTabBody(allowedTab),
           );
         }
 
@@ -345,6 +330,10 @@ class _IndexState extends State<Index> {
 
         return Obx(() {
           final hideNav = _appService.hideBottomNavBar.value;
+          final tabBody = _buildTabBody(
+            allowedTab,
+            floatingBar: !useNativeGlass && !hideNav,
+          );
           return Scaffold(
             backgroundColor: Colors.transparent,
             extendBody: true,
@@ -354,7 +343,7 @@ class _IndexState extends State<Index> {
             bottomNavigationBar: useNativeGlass && !hideNav
                 ? NativeGlassNavBar(
                     tabs: _nativeTabs,
-                    currentIndex: _selectedIndex,
+                    currentIndex: allowedTab.index,
                     tintColor: Theme.of(context).primaryColor,
                     onTap: _onTabTap,
                   )

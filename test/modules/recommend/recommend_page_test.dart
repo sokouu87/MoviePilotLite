@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:moviepilot_mobile/modules/index.dart';
+import 'package:moviepilot_mobile/modules/main_tab.dart';
+import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_controller.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_feed.dart';
 import 'package:moviepilot_mobile/modules/recommend/pages/recommend_page.dart';
@@ -10,6 +13,8 @@ import 'package:moviepilot_mobile/modules/recommend/widgets/recommend_item_card.
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
+import 'package:moviepilot_mobile/services/ios_widget_navigation_service.dart';
+import 'package:moviepilot_mobile/theme/app_theme.dart';
 
 class _FakeAppService extends GetxService implements AppService {
   @override
@@ -20,6 +25,24 @@ class _FakeAppService extends GetxService implements AppService {
 
   @override
   bool get canSubscribe => true;
+
+  @override
+  bool get hasLoggedInSession => false;
+  @override
+  bool get canDiscovery => true;
+  @override
+  final hideBottomNavBar = false.obs;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FixedRecommendations extends GetxController
+    implements RecommendController {
+  _FixedRecommendations(this.feed);
+
+  @override
+  final RecommendFeed feed;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -83,6 +106,8 @@ Future<void> _mount(
   ScrollController? scrollController,
   double width = 390,
   double textScale = 1,
+  double floatingBarInset = 0,
+  TargetPlatform? platform,
   void Function(Map<String, String?>)? onDetail,
   Widget Function(Widget)? wrapHome,
   RecommendFeedStorage? storage,
@@ -97,9 +122,14 @@ Future<void> _mount(
     storageForSession: storage == null ? null : () => storage,
   );
   addTearDown(feed.dispose);
-  final page = RecommendPage(feed: feed, scrollController: scrollController);
+  final page = RecommendPage(
+    feed: feed,
+    scrollController: scrollController,
+    floatingBarInset: floatingBarInset,
+  );
   await tester.pumpWidget(
     GetMaterialApp(
+      theme: AppTheme.lightTheme.copyWith(platform: platform),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(
           context,
@@ -236,6 +266,58 @@ void main() {
     expect(find.text('tmdbMovies 1-1'), findsNothing);
   });
 
+  testWidgets('主界面夜间模式下推荐居中，分类紧贴浮动底栏，末排与已到底完整可见', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(bottom: 24, top: 30);
+    addTearDown(tester.view.reset);
+    final feed = RecommendFeed(
+      loadPage: _stablePage,
+      now: () => DateTime(2026, 11),
+    );
+    addTearDown(feed.dispose);
+    Get.put<IosWidgetNavigationService>(IosWidgetNavigationService());
+    Get.put<RecommendController>(_FixedRecommendations(feed));
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: AppTheme.darkTheme.copyWith(platform: TargetPlatform.android),
+        home: Index(initialIndex: MainTab.recommend.index),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final nav = find
+        .ancestor(of: find.byTooltip('推荐'), matching: find.byType(Row))
+        .first;
+    final bar = find.byType(TabBar);
+    expect(tester.getBottomLeft(bar).dy, closeTo(tester.getTopLeft(nav).dy, 1));
+    expect(tester.getCenter(find.byTooltip('推荐')).dx, 195);
+    final centers = [
+      '仪表盘',
+      '探索',
+      '推荐',
+      '更多',
+      '搜索',
+    ].map((label) => tester.getCenter(find.byTooltip(label)).dx).toList();
+    expect(centers, orderedEquals(centers.toList()..sort()));
+
+    await tester.drag(_wall, const Offset(0, -24000));
+    await tester.pumpAndSettle();
+    final end = find.text('已到底').hitTestable();
+    expect(end, findsOneWidget);
+    expect(tester.getBottomLeft(end).dy, lessThan(tester.getTopLeft(bar).dy));
+    expect(
+      tester.getBottomLeft(_cards.hitTestable().last).dy,
+      lessThan(tester.getTopLeft(bar).dy),
+    );
+    Get.find<AppService>().hideBottomNavBar.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('推荐'), findsNothing);
+    expect(tester.getBottomLeft(bar).dy, closeTo(844 - 24, 1));
+    expect(find.text('已到底').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('长按海报可查看简介、榜单来源和既有操作', (tester) async {
     await _mount(tester);
 
@@ -250,6 +332,60 @@ void main() {
     expect(find.text('订阅').hitTestable(), findsOneWidget);
     expect(find.text('搜索').hitTestable(), findsOneWidget);
   });
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('$platform 分类条贴着主底栏，点按和左右滑动同步，取消滑动不加载相邻榜单', (tester) async {
+      final loads = <RecommendFeedSource>[];
+      final floating = platform == TargetPlatform.android ? 74.0 : 0.0;
+      final padding = platform == TargetPlatform.iOS ? 83.0 : 24.0;
+      tester.view.padding = FakeViewPadding(bottom: padding);
+      addTearDown(tester.view.resetPadding);
+      await _mount(
+        tester,
+        platform: platform,
+        floatingBarInset: floating,
+        loadPage: (source, page) {
+          loads.add(source);
+          return _stablePage(source, page);
+        },
+      );
+      final categories = find.byType(TabBar);
+      expect(
+        tester.getBottomLeft(categories).dy,
+        closeTo(844 - padding - floating, 1),
+      );
+      expect(loads, unorderedEquals(RecommendFeedTab.combined.sources));
+      final view = find.byType(TabBarView);
+      int index() => tester.widget<TabBar>(categories).controller!.index;
+
+      await tester.tap(find.text('热门电视剧').hitTestable());
+      await tester.pumpAndSettle();
+      expect(index(), RecommendFeedTab.series.index);
+      final drag = await tester.startGesture(tester.getCenter(view));
+      await drag.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      await drag.moveBy(const Offset(60, 0));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(index(), RecommendFeedTab.series.index);
+      expect(loads, isNot(contains(RecommendFeedSource.doubanAnimation)));
+
+      await tester.drag(view, const Offset(-315, 15));
+      await tester.pumpAndSettle();
+      expect(index(), RecommendFeedTab.animation.index);
+      expect(find.text('doubanAnimation 1-1').hitTestable(), findsOneWidget);
+      expect(
+        loads.where((s) => s == RecommendFeedSource.doubanAnimation),
+        hasLength(1),
+      );
+      expect(loads, isNot(contains(RecommendFeedSource.doubanDomestic)));
+      await tester.drag(view, const Offset(310, -12));
+      await tester.pumpAndSettle();
+      expect(index(), RecommendFeedTab.series.index);
+      expect(find.text('tmdbSeries 1-1').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('满屏只在接近底部时自动续页，到底后不再请求', (tester) async {
     const pagingSource = RecommendFeedSource.doubanMovies;
