@@ -83,6 +83,17 @@ class MediaDetailController extends GetxController {
   String stillsKind(MediaDetail detail) =>
       _mediaTypeName(detail) == '电视剧' ? 'tv' : 'movie';
 
+  String? stillsTmdbId(MediaDetail detail) {
+    final route = MediaIdentity.parse(_normalizePath(args.path));
+    if (route?.source == 'themoviedb') return route!.id;
+    if ((detail.tmdb_id ?? 0) > 0) return detail.tmdb_id.toString();
+    if (normalizeMediaSource(detail.media_source ?? detail.source) ==
+        'themoviedb') {
+      return detail.media_id;
+    }
+    return null;
+  }
+
   String? stillsSubject(MediaDetail detail) {
     if ((detail.douban_id ?? 0) > 0) return detail.douban_id.toString();
     final route = MediaIdentity.parse(_normalizePath(args.path));

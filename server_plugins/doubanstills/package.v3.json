@@ -3,7 +3,7 @@
     "name": "豆瓣剧照",
     "description": "在 MPLite 详情页浏览电影和剧集的豆瓣剧照。",
     "labels": "媒体",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "icon": "Moviepilot_A.png",
     "author": "local",
     "level": 1,

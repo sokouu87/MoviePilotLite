@@ -18,10 +18,21 @@ DoubanStill still(int i) => (
   large: 'https://img1.doubanio.com/l$i.webp',
 );
 
-Future<void> seedImage(DoubanStill photo, {required bool full}) async {
+DoubanStill tmdbStill(int n) => (
+  id: 'still$n.jpg',
+  thumb: 'https://image.tmdb.org/t/p/w500/still$n.jpg',
+  large: 'https://image.tmdb.org/t/p/original/still$n.jpg',
+);
+
+Future<void> seedImage(
+  DoubanStill photo, {
+  required bool full,
+  StillSource source = StillSource.douban,
+}) async {
   final provider = CachedNetworkImageProvider(
     full ? photo.large : photo.thumb,
-    cacheKey: 'douban-still|$scope|${photo.id}|${full ? 'large' : 'thumb'}',
+    cacheKey:
+        '${source.name}-still|$scope|${photo.id}|${full ? 'large' : 'thumb'}',
   );
   final key = await ResizeImage.resizeIfNeeded(
     full ? null : 440,
@@ -38,7 +49,12 @@ Future<void> seedImage(DoubanStill photo, {required bool full}) async {
   );
 }
 
-Widget app(StillsLoader fn, {double before = 0}) => MaterialApp(
+Widget app(
+  StillsLoader fn, {
+  double before = 0,
+  StillsLoader? tmdb,
+  String? subject = '123',
+}) => MaterialApp(
   theme: AppTheme.lightTheme,
   home: Scaffold(
     body: SingleChildScrollView(
@@ -46,10 +62,11 @@ Widget app(StillsLoader fn, {double before = 0}) => MaterialApp(
         children: [
           SizedBox(height: before, width: double.infinity),
           DoubanStillsSection(
-            subject: '123',
+            subject: subject,
             imageScope: scope,
             load: fn,
-            heading: const Text('剧照'),
+            loadTmdb: tmdb ?? (s, r) async => const DoubanStillsPage([], null),
+            heading: (title) => Text(title),
           ),
           const SizedBox(height: 800),
         ],
@@ -58,6 +75,168 @@ Widget app(StillsLoader fn, {double before = 0}) => MaterialApp(
   ),
 );
 void main() {
+  test('TMDB 仅接收官方图片；只有发向 MP 的资源请求附带 Cookie', () {
+    final ok = tmdbStill(1);
+    const webp = 'https://image.tmdb.org/t/p/w300/episode.webp';
+    final payload = {
+      'photos': [
+        {'id': ok.id, 'thumb': ok.thumb, 'large': ok.large},
+        {'id': 'episode.webp', 'thumb': webp},
+        {
+          'id': 'bad.jpg',
+          'thumb': 'https://image.tmdb.org.example/t/p/w500/bad.jpg',
+        },
+        {
+          'id': 'bad.jpg',
+          'thumb': 'https://sample@image.tmdb.org/t/p/w500/bad.jpg',
+        },
+        {'id': '../other.jpg', 'thumb': ok.thumb},
+        {'id': 'bad.jpg', 'thumb': still(1).thumb},
+      ],
+      'has_more': false,
+    };
+    expect(
+      DoubanStillsPage.parse(payload, 0, source: StillSource.tmdb).photos,
+      [ok, (id: 'episode.webp', thumb: webp, large: webp)],
+    );
+    expect(DoubanStillsPage.parse(payload, 0).photos, isEmpty);
+    final req = tmdbStillProxy(
+      ok.thumb,
+      baseUrl: 'https://mp.example/prefix',
+      cookie: 'qa_resource=example',
+    );
+    final uri = Uri.parse(req!.url);
+    expect(uri.origin, 'https://mp.example');
+    expect(uri.path, '/prefix/api/v1/system/cache/image');
+    expect(uri.queryParameters, {'url': ok.thumb});
+    expect(req.headers, {'cookie': 'qa_resource=example'});
+    expect(
+      tmdbStillProxy(ok.large, baseUrl: 'https://mp.example', cookie: null),
+      isNull,
+    );
+    expect(
+      tmdbStillProxy(
+        still(1).thumb,
+        baseUrl: 'https://mp.example',
+        cookie: 'qa_resource=example',
+      ),
+      isNull,
+    );
+  });
+
+  testWidgets('前三张豆瓣缩略图都拒绝时自动打开同片 TMDB 相册并续页', (tester) async {
+    for (var n = 1; n <= 4; n++) {
+      await seedImage(tmdbStill(n), full: false, source: StillSource.tmdb);
+      await seedImage(tmdbStill(n), full: true, source: StillSource.tmdb);
+    }
+    final starts = <int>[];
+    await tester.pumpWidget(
+      app(
+        (s, r) async =>
+            DoubanStillsPage(List.generate(32, (i) => still(i + 10)), 32),
+        tmdb: (s, r) async {
+          starts.add(s);
+          return s == 0
+              ? DoubanStillsPage([tmdbStill(1), tmdbStill(2), tmdbStill(3)], 3)
+              : DoubanStillsPage([tmdbStill(4)], null);
+        },
+      ),
+    );
+    await tester.pump();
+    final finder = find.byType(CachedNetworkImage);
+    final thumbs = tester.widgetList<CachedNetworkImage>(finder).toList();
+    expect(thumbs.length, 3);
+    final ctx = tester.element(finder.first);
+    for (final image in thumbs) {
+      image.errorWidget!(ctx, image.imageUrl, '418');
+    }
+    await tester.pumpAndSettle();
+    expect(starts, [0]);
+    expect(find.text('TMDB 剧照'), findsOneWidget);
+    expect(find.text('去豆瓣看剧照'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('查看第 2 张剧照'));
+    await tester.pumpAndSettle();
+    expect(find.text('TMDB 剧照 · 2'), findsOneWidget);
+    expect(starts, [0, 3]);
+    await tester.drag(find.byType(PageView), const Offset(-650, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('TMDB 剧照 · 3'), findsOneWidget);
+  });
+
+  testWidgets('一张豆瓣剧照能解码就保留该来源并显示整批照片', (tester) async {
+    await seedImage(still(112), full: false);
+    await seedImage(still(113), full: false);
+    var fallbackCalls = 0;
+    await tester.pumpWidget(
+      app(
+        (s, r) async =>
+            DoubanStillsPage(List.generate(6, (i) => still(i + 110)), null),
+        tmdb: (s, r) async {
+          fallbackCalls++;
+          return const DoubanStillsPage([], null);
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    final images = find.byType(CachedNetworkImage);
+    final ctx = tester.element(images.first);
+    for (final image
+        in tester
+            .widgetList<CachedNetworkImage>(images)
+            .where(
+              (item) =>
+                  item.imageUrl == still(110).thumb ||
+                  item.imageUrl == still(111).thumb,
+            )) {
+      image.errorWidget!(ctx, image.imageUrl, '418');
+    }
+    await tester.pumpAndSettle();
+    expect(fallbackCalls, 0);
+    expect(find.text('剧照'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<CachedNetworkImage>(images)
+          .any((item) => item.imageUrl == still(113).thumb),
+      isTrue,
+    );
+  });
+
+  testWidgets('两个来源暂时无图时可重试，豆瓣恢复就优先显示', (tester) async {
+    var attempt = 0;
+    await seedImage(still(1), full: false);
+    await tester.pumpWidget(
+      app((s, r) async {
+        attempt++;
+        return DoubanStillsPage(r ? [still(1)] : [], null);
+      }, tmdb: (s, r) async => throw StateError('offline')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('去豆瓣看剧照'), findsOneWidget);
+    await tester.tap(find.text('重试加载剧照'));
+    await tester.pumpAndSettle();
+    expect(attempt, 2);
+    expect(find.text('剧照'), findsOneWidget);
+  });
+
+  testWidgets('原生 TMDB 入口不依赖豆瓣 ID', (tester) async {
+    var doubanCalls = 0;
+    await seedImage(tmdbStill(1), full: false, source: StillSource.tmdb);
+    await tester.pumpWidget(
+      app(
+        (s, r) async {
+          doubanCalls++;
+          return const DoubanStillsPage([], null);
+        },
+        subject: null,
+        tmdb: (s, r) async => DoubanStillsPage([tmdbStill(1)], null),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(doubanCalls, 0);
+    expect(find.text('TMDB 剧照'), findsOneWidget);
+    expect(find.text('去豆瓣看剧照'), findsNothing);
+  });
+
   test('仅接受公开的豆瓣 HTTPS 图片，按服务端游标继续', () {
     final page = DoubanStillsPage.parse({
       'photos': [

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/media_detail/services/douban_stills_service.dart';
+import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/utils/image_cache_manager.dart';
 import 'package:moviepilot_mobile/utils/open_url.dart';
 
@@ -16,18 +18,24 @@ class DoubanStillsSection extends StatefulWidget {
     required this.subject,
     required this.imageScope,
     required this.load,
+    required this.loadTmdb,
     required this.heading,
   });
-  final String subject;
+  final String? subject;
   final String imageScope;
   final StillsLoader load;
-  final Widget heading;
+  final StillsLoader loadTmdb;
+  final Widget Function(String title) heading;
   @override
   State<DoubanStillsSection> createState() => _DoubanStillsSectionState();
 }
 
 class _DoubanStillsSectionState extends State<DoubanStillsSection> {
-  late final _album = _StillsAlbum(widget.load);
+  late final _album = _StillsAlbum(
+    widget.load,
+    widget.loadTmdb,
+    widget.subject == null ? StillSource.tmdb : StillSource.douban,
+  );
   ScrollPosition? _position;
   bool _started = false;
 
@@ -76,29 +84,18 @@ class _DoubanStillsSectionState extends State<DoubanStillsSection> {
       builder: (context, _) {
         final photos = _album.visible;
         if (photos.isEmpty) {
-          if (_album.broken.isEmpty && !_album.error) {
-            if ((_album.next ?? 0) > 0) {
-              return TextButton(
-                onPressed: _album.loadNext,
-                child: const Text('查看更多剧照'),
-              );
-            }
-            return const SizedBox.shrink();
-          }
+          if (_album.loading || !_started) return const SizedBox.shrink();
           return Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (_album.broken.isNotEmpty && _album.next != null)
-                TextButton(
-                  onPressed: _album.loadNext,
-                  child: const Text('查看更多剧照'),
+              TextButton(onPressed: _album.retry, child: const Text('重试加载剧照')),
+              if (widget.subject != null)
+                TextButton.icon(
+                  onPressed: _openDouban,
+                  icon: const Icon(Icons.photo_library_outlined, size: 17),
+                  label: const Text('去豆瓣看剧照'),
+                  style: TextButton.styleFrom(foregroundColor: Colors.white70),
                 ),
-              TextButton.icon(
-                onPressed: _openDouban,
-                icon: const Icon(Icons.photo_library_outlined, size: 17),
-                label: const Text('去豆瓣看剧照'),
-                style: TextButton.styleFrom(foregroundColor: Colors.white70),
-              ),
             ],
           );
         }
@@ -107,13 +104,14 @@ class _DoubanStillsSectionState extends State<DoubanStillsSection> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              widget.heading,
+              widget.heading(_album.title),
               SizedBox(
                 height: 88,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: (notification) {
                     if (notification.metrics.axis == Axis.horizontal &&
                         notification.metrics.extentAfter < 100 &&
+                        !_album.probing &&
                         !_album.error) {
                       unawaited(_album.loadNext());
                     }
@@ -122,7 +120,9 @@ class _DoubanStillsSectionState extends State<DoubanStillsSection> {
                   child: ListView.separated(
                     cacheExtent: 0,
                     scrollDirection: Axis.horizontal,
-                    itemCount: photos.length + (_album.next != null ? 1 : 0),
+                    itemCount:
+                        photos.length +
+                        (!_album.probing && _album.next != null ? 1 : 0),
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, i) {
                       if (i == photos.length) {
@@ -146,7 +146,9 @@ class _DoubanStillsSectionState extends State<DoubanStillsSection> {
                                 album: _album,
                                 initialPhoto: photo,
                                 imageScope: widget.imageScope,
-                                openDouban: _openDouban,
+                                openDouban: widget.subject == null
+                                    ? null
+                                    : _openDouban,
                               ),
                             ),
                           ),
@@ -157,8 +159,14 @@ class _DoubanStillsSectionState extends State<DoubanStillsSection> {
                               height: 88,
                               child: _image(
                                 photo,
+                                source: _album.source,
                                 scope: widget.imageScope,
                                 full: false,
+                                onDecoded: _album.probing
+                                    ? () => scheduleMicrotask(
+                                        () => _album.markDecoded(photo),
+                                      )
+                                    : null,
                                 onError: () {
                                   scheduleMicrotask(() {
                                     if (mounted) _album.markBroken(photo);
@@ -182,8 +190,17 @@ class _DoubanStillsSectionState extends State<DoubanStillsSection> {
 }
 
 class _StillsAlbum extends ChangeNotifier {
-  _StillsAlbum(this.fetch);
-  final StillsLoader fetch;
+  _StillsAlbum(this.douban, this.tmdb, this.initialSource)
+    : source = initialSource;
+  final StillsLoader douban;
+  final StillsLoader tmdb;
+  final StillSource initialSource;
+  StillSource source;
+  StillsLoader get fetch => source == StillSource.douban ? douban : tmdb;
+  String get title => source == StillSource.tmdb ? 'TMDB 剧照' : '剧照';
+  int _generation = 0;
+  bool _decoded = false;
+  bool get probing => !_decoded;
   final photos = <DoubanStill>[];
   final broken = <String>{};
   final _pageByPhoto = <String, int>{};
@@ -193,17 +210,56 @@ class _StillsAlbum extends ChangeNotifier {
   bool loading = false;
   bool error = false;
   int? next = 0;
-  List<DoubanStill> get visible =>
-      photos.where((p) => !broken.contains(p.id)).toList();
+  // 同一来源只先试前三张；任一张能解码后，恢复整页正常的横向懒加载。
+  List<DoubanStill> get visible => (probing ? photos.take(3) : photos)
+      .where((p) => !broken.contains(p.id))
+      .toList();
 
-  Future<void> loadNext() async {
+  void markDecoded(DoubanStill photo) {
+    if (_disposed ||
+        !probing ||
+        !photos.contains(photo) ||
+        broken.contains(photo.id)) {
+      return;
+    }
+    _decoded = true;
+    notifyListeners();
+  }
+
+  void _restart(StillSource target, {bool refresh = false}) {
+    ++_generation;
+    source = target;
+    _decoded = false;
+    next = 0;
+    photos.clear();
+    broken.clear();
+    _pageByPhoto.clear();
+    _freshUntil.clear();
+    _refreshed.clear();
+    loading = false;
+    error = false;
+    unawaited(loadNext(refresh: refresh));
+    notifyListeners();
+  }
+
+  void retry() => _restart(initialSource, refresh: true);
+
+  bool _switchToTmdb() {
+    if (source != StillSource.douban) return false;
+    _restart(StillSource.tmdb);
+    return true;
+  }
+
+  Future<void> loadNext({bool refresh = false}) async {
     final start = next;
     if (start == null || loading || _disposed) return;
+    final generation = _generation;
     loading = true;
     error = false;
     try {
-      final page = await fetch(start, false);
-      if (_disposed) return;
+      final page = await fetch(start, refresh);
+      if (_disposed || generation != _generation) return;
+      if (start == 0 && page.photos.isEmpty && _switchToTmdb()) return;
       final ids = photos.map((p) => p.id).toSet();
       photos.addAll(page.photos.where((p) => ids.add(p.id)));
       for (final p in page.photos) {
@@ -214,15 +270,24 @@ class _StillsAlbum extends ChangeNotifier {
       }
       next = page.nextStart;
     } catch (_) {
+      if (_disposed || generation != _generation) return;
+      if (start == 0 && _switchToTmdb()) return;
       error = true;
     } finally {
-      loading = false;
-      if (!_disposed) notifyListeners();
+      if (!_disposed && generation == _generation) {
+        loading = false;
+        notifyListeners();
+      }
     }
   }
 
   void markBroken(DoubanStill photo) {
     if (_disposed || !photos.contains(photo) || !broken.add(photo.id)) return;
+    if (visible.isEmpty) {
+      if (_switchToTmdb()) return;
+      next = null;
+      error = true;
+    }
     notifyListeners();
     refreshIfExpired(photo);
   }
@@ -238,9 +303,10 @@ class _StillsAlbum extends ChangeNotifier {
   }
 
   Future<void> _refreshLinks(int start) async {
+    final generation = _generation;
     try {
       final page = await fetch(start, true);
-      if (_disposed) return;
+      if (_disposed || generation != _generation) return;
       final fresh = {for (final p in page.photos) p.id: p};
       for (var i = 0; i < photos.length; i++) {
         final previous = photos[i];
@@ -265,21 +331,57 @@ class _StillsAlbum extends ChangeNotifier {
 Widget _image(
   DoubanStill photo, {
   required String scope,
+  required StillSource source,
   required bool full,
+  VoidCallback? onDecoded,
   VoidCallback? onError,
   Widget? fallback,
   bool contain = false,
+  bool tryProxy = true,
 }) {
+  final original = full ? photo.large : photo.thumb;
+  final app =
+      tryProxy && source == StillSource.tmdb && Get.isRegistered<AppService>()
+      ? Get.find<AppService>()
+      : null;
+  final proxy = app == null
+      ? null
+      : tmdbStillProxy(original, baseUrl: app.baseUrl, cookie: app.cookie);
+  final url = proxy?.url ?? original;
+  final size = full && photo.large != photo.thumb ? 'large' : 'thumb';
+  final cacheKey = '${source.name}-still|$scope|${photo.id}|$size';
   return CachedNetworkImage(
-    key: ValueKey(full ? photo.large : photo.thumb),
-    imageUrl: full ? photo.large : photo.thumb,
-    cacheKey:
-        'douban-still|$scope|${photo.id}|${full && photo.large != photo.thumb ? 'large' : 'thumb'}',
+    key: ValueKey(url),
+    imageUrl: url,
+    httpHeaders: proxy?.headers,
+    cacheKey: tryProxy ? cacheKey : '$cacheKey|direct',
     cacheManager: AppImageCacheManager.instance,
     memCacheWidth: full ? null : 440,
     fit: full || contain ? BoxFit.contain : BoxFit.cover,
+    imageBuilder: onDecoded == null
+        ? null
+        : (_, provider) {
+            onDecoded();
+            return Image(
+              image: ResizeImage.resizeIfNeeded(440, null, provider),
+              fit: BoxFit.cover,
+            );
+          },
     placeholder: (_, _) => const ColoredBox(color: Color(0xFF26272A)),
     errorWidget: (_, _, _) {
+      if (proxy != null) {
+        return _image(
+          photo,
+          source: source,
+          scope: scope,
+          full: full,
+          onDecoded: onDecoded,
+          onError: onError,
+          fallback: fallback,
+          contain: contain,
+          tryProxy: false,
+        );
+      }
       onError?.call();
       return fallback ?? const SizedBox.shrink();
     },
@@ -296,7 +398,7 @@ class _StillsViewer extends StatefulWidget {
   final _StillsAlbum album;
   final DoubanStill initialPhoto;
   final String imageScope;
-  final VoidCallback openDouban;
+  final VoidCallback? openDouban;
   @override
   State<_StillsViewer> createState() => _StillsViewerState();
 }
@@ -341,6 +443,7 @@ class _StillsViewerState extends State<_StillsViewer> {
 
   void _loadNearEnd() {
     if (_photos.isNotEmpty &&
+        !widget.album.probing &&
         _index >= _photos.length - 2 &&
         !widget.album.error) {
       unawaited(widget.album.loadNext());
@@ -367,7 +470,11 @@ class _StillsViewerState extends State<_StillsViewer> {
           context,
         ).textTheme.titleMedium?.copyWith(color: Colors.white),
         leading: CloseButton(onPressed: () => Navigator.of(context).pop()),
-        title: Text(_photos.isEmpty ? '剧照' : '剧照 · ${_index + 1}'),
+        title: Text(
+          _photos.isEmpty
+              ? widget.album.title
+              : '${widget.album.title} · ${_index + 1}',
+        ),
         actions: [
           if (widget.album.error && _index >= _photos.length - 2)
             IconButton(
@@ -382,8 +489,8 @@ class _StillsViewerState extends State<_StillsViewer> {
         child: _photos.isEmpty
             ? Center(
                 child: TextButton(
-                  onPressed: widget.openDouban,
-                  child: const Text('去豆瓣看剧照'),
+                  onPressed: widget.openDouban ?? widget.album.retry,
+                  child: Text(widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照'),
                 ),
               )
             : PageView.builder(
@@ -402,8 +509,10 @@ class _StillsViewerState extends State<_StillsViewer> {
                   final p = _photos[i];
                   final fallback = Center(
                     child: TextButton(
-                      onPressed: widget.openDouban,
-                      child: const Text('去豆瓣看剧照'),
+                      onPressed: widget.openDouban ?? widget.album.retry,
+                      child: Text(
+                        widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照',
+                      ),
                     ),
                   );
                   return _ZoomableStill(
@@ -415,6 +524,7 @@ class _StillsViewerState extends State<_StillsViewer> {
                     },
                     child: _image(
                       p,
+                      source: widget.album.source,
                       scope: widget.imageScope,
                       full: true,
                       onError: () => scheduleMicrotask(
@@ -422,6 +532,7 @@ class _StillsViewerState extends State<_StillsViewer> {
                       ),
                       fallback: _image(
                         p,
+                        source: widget.album.source,
                         scope: widget.imageScope,
                         full: false,
                         contain: true,

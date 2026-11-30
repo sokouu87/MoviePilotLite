@@ -692,9 +692,16 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     final similarSupported = controller.similarSupported.value;
     final recommendSupported = controller.recommendSupported.value;
 
-    final subject = controller.stillsSubject(detail);
+    final douban = controller.stillsSubject(detail);
+    final subject = validStillsSubject(douban) ? douban : null;
+    final tmdb = controller.stillsTmdbId(detail);
+    final tmdbId = validStillsSubject(tmdb) ? tmdb : null;
     final scope = controller.stillsScope;
     final kind = controller.stillsKind(detail);
+    final sn = int.tryParse(controller.args.session ?? '') ?? detail.season;
+    final season = kind == 'tv' && sn != null && sn >= 0 ? sn : null;
+    final sectionIdentity =
+        '$scope|$kind|${subject ?? ''}|${tmdbId ?? ''}|${season ?? ''}';
     return _buildContentFrame(
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -708,17 +715,29 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
           ],
           _buildOverView(context, detail),
           if (controller.mediaDetail.value != null &&
-              validStillsSubject(subject) &&
+              (subject != null || tmdbId != null) &&
               scope.isNotEmpty)
             DoubanStillsSection(
-              key: ValueKey('$scope|$kind|$subject'),
-              subject: subject!,
-              imageScope: '$scope|$kind|$subject',
-              heading: _buildSectionTitle('剧照'),
+              key: ValueKey(sectionIdentity),
+              subject: subject,
+              imageScope: subject == null
+                  ? sectionIdentity
+                  : '$scope|$kind|$subject',
+              heading: _buildSectionTitle,
               load: (start, refresh) => loadDoubanStills(
                 scope: scope,
                 subject: subject,
                 kind: kind,
+                start: start,
+                refresh: refresh,
+              ),
+              loadTmdb: (start, refresh) => loadDoubanStills(
+                scope: scope,
+                subject: subject,
+                kind: kind,
+                source: StillSource.tmdb,
+                tmdbId: tmdbId,
+                season: season,
                 start: start,
                 refresh: refresh,
               ),
