@@ -311,7 +311,12 @@ void main() {
         .ancestor(of: find.byTooltip('推荐'), matching: find.byType(Row))
         .first;
     final bar = find.byType(TabBar);
+    final navOutline = find
+        .ancestor(of: nav, matching: find.byType(Container))
+        .first;
     expect(tester.getBottomLeft(bar).dy, closeTo(tester.getTopLeft(nav).dy, 1));
+    expect(tester.getRect(bar).left, tester.getRect(navOutline).left);
+    expect(tester.getRect(bar).right, tester.getRect(navOutline).right);
     expect(tester.getCenter(find.byTooltip('仪表盘')).dx, 195);
     const labels = ['探索', '日历', '仪表盘', '推荐', '搜索'];
     final centers = labels
@@ -353,6 +358,14 @@ void main() {
     expect(find.byTooltip('推荐'), findsNothing);
     expect(tester.getBottomLeft(bar).dy, closeTo(844 - 24, 1));
     expect(find.text('已到底').hitTestable(), findsOneWidget);
+
+    tester.view.physicalSize = const Size(800, 844);
+    tester.view.padding = const FakeViewPadding(left: 42, bottom: 24);
+    Get.find<AppService>().hideBottomNavBar.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.getSize(bar).width, 460);
+    expect(tester.getRect(bar).left, tester.getRect(navOutline).left);
+    expect(tester.getRect(bar).right, tester.getRect(navOutline).right);
     expect(tester.takeException(), isNull);
   });
 
@@ -437,6 +450,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      if (ios) {
+        final categories = tester.getRect(find.byType(TabBar));
+        expect(categories.left, 20);
+        expect(
+          categories.right,
+          tester.view.physicalSize.width / tester.view.devicePixelRatio - 20,
+        );
+      }
       void expectDay(int day, {MainTab selected = MainTab.recommend}) {
         if (ios) {
           expect(nativeConfigs.last['labels'], ['探索', '日历', '仪表盘', '推荐', '搜索']);
@@ -518,6 +539,17 @@ void main() {
         },
       );
       final categories = find.byType(TabBar);
+      final seriesTarget = tester.getRect(find.widgetWithText(Tab, '电视剧'));
+      final tabStrip = find
+          .ancestor(of: categories, matching: find.byType(Stack))
+          .first;
+      final track = tester
+          .widget<Stack>(tabStrip)
+          .children
+          .whereType<Positioned>()
+          .single;
+      expect(track.height, platform == TargetPlatform.iOS ? 51 : 60);
+      expect(seriesTarget.height, platform == TargetPlatform.iOS ? 66 : 72);
       expect(
         tester.getBottomLeft(categories).dy,
         closeTo(844 - padding - floating, 1),
@@ -526,7 +558,7 @@ void main() {
       final view = find.byType(TabBarView);
       int index() => tester.widget<TabBar>(categories).controller!.index;
 
-      await tester.tap(_category('电视剧').hitTestable());
+      await tester.tapAt(Offset(seriesTarget.center.dx, seriesTarget.top + 5));
       await tester.pumpAndSettle();
       expect(index(), RecommendFeedTab.series.index);
       final drag = await tester.startGesture(tester.getCenter(view));

@@ -20,6 +20,7 @@ class SortPullDownWidget<T> extends StatelessWidget {
     this.directionLabelDesc = '逆序',
     this.sectionTitleSort = '排序方向',
     this.sectionTitleCondition = '排序条件',
+    this.iconOnly = false,
   });
 
   final bool showDirectionSection;
@@ -46,6 +47,7 @@ class SortPullDownWidget<T> extends StatelessWidget {
   final String directionLabelDesc;
   final String sectionTitleSort;
   final String sectionTitleCondition;
+  final bool iconOnly;
 
   /// 常态下显示的文案：逆序 · 默认
   String get _displayText {
@@ -59,6 +61,21 @@ class SortPullDownWidget<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (iconOnly) {
+      return SizedBox.square(
+        dimension: kMinInteractiveDimension,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          tooltip: '排序 · $_displayText',
+          onPressed: () => _showPullMenu(context),
+          icon: Icon(
+            Icons.sort_rounded,
+            size: 20,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+      );
+    }
     final labelColor = Theme.of(
       context,
     ).colorScheme.primary.withValues(alpha: 0.9);

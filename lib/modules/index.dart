@@ -42,6 +42,7 @@ class Index extends StatefulWidget {
 class _IndexState extends State<Index> with WidgetsBindingObserver {
   static const _floatingBarHeight = 58.0;
   static const _floatingBarOffset = 16.0;
+  static const _nativeGlassBarSideMargin = 20.0;
   final _appService = Get.find<AppService>();
   final _widgetNavigationService = Get.find<IosWidgetNavigationService>();
   // Stable key so the tab body's element (and its page states/contexts) is
@@ -265,7 +266,11 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildTabBody(MainTab activeTab, {bool floatingBar = false}) {
+  Widget _buildTabBody(
+    MainTab activeTab, {
+    bool floatingBar = false,
+    double? bottomBarWidth,
+  }) {
     _activeScrollController = _tabScrollControllers[activeTab.index];
     _builtTabs.add(activeTab);
     return IndexedStack(
@@ -274,13 +279,13 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       children: [
         for (final tab in MainTab.values)
           _builtTabs.contains(tab)
-              ? _buildTabPage(tab, floatingBar)
+              ? _buildTabPage(tab, floatingBar, bottomBarWidth)
               : const SizedBox.shrink(),
       ],
     );
   }
 
-  Widget _buildTabPage(MainTab tab, bool floatingBar) {
+  Widget _buildTabPage(MainTab tab, bool floatingBar, double? bottomBarWidth) {
     final scrollController = _tabScrollControllers[tab.index];
     final floatingBarInset = floatingBar
         ? _floatingBarHeight + _floatingBarOffset
@@ -292,6 +297,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
         return RecommendPage(
           scrollController: scrollController,
           floatingBarInset: floatingBarInset,
+          categoryBarWidth: bottomBarWidth,
         );
       case MainTab.discover:
         return DiscoverPage(scrollController: scrollController);
@@ -305,9 +311,8 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildFloatingBottomBar(Widget body) {
+  Widget _buildFloatingBottomBar(Widget body, double barWidth) {
     final colorScheme = Theme.of(context).colorScheme;
-    final barWidth = (MediaQuery.sizeOf(context).width - 32).clamp(0.0, 460.0);
 
     return BottomBar(
       body: body,
@@ -385,16 +390,24 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
 
         return Obx(() {
           final hideNav = _appService.hideBottomNavBar.value;
+          final availableWidth =
+              MediaQuery.sizeOf(context).width -
+              MediaQuery.paddingOf(context).horizontal;
+          final bottomBarWidth = useNativeGlass
+              ? (availableWidth - 2 * _nativeGlassBarSideMargin)
+                    .clamp(0.0, double.infinity)
+              : (availableWidth - 2 * _floatingBarOffset).clamp(0.0, 460.0);
           final tabBody = _buildTabBody(
             allowedTab,
             floatingBar: !useNativeGlass && !hideNav,
+            bottomBarWidth: hideNav ? null : bottomBarWidth,
           );
           return Scaffold(
             backgroundColor: Colors.transparent,
             extendBody: true,
             body: useNativeGlass || hideNav
                 ? tabBody
-                : _buildFloatingBottomBar(tabBody),
+                : _buildFloatingBottomBar(tabBody, bottomBarWidth),
             bottomNavigationBar: useNativeGlass && !hideNav
                 ? NativeGlassNavBar(
                     tabs: _nativeTabs,

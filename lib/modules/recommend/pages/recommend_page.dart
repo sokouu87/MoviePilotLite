@@ -20,11 +20,13 @@ class RecommendPage extends StatefulWidget {
     this.scrollController,
     this.feed,
     this.floatingBarInset = 0,
+    this.categoryBarWidth,
   });
 
   final ScrollController? scrollController;
   final RecommendFeed? feed;
   final double floatingBarInset;
+  final double? categoryBarWidth;
 
   @override
   State<RecommendPage> createState() => _RecommendPageState();
@@ -198,10 +200,10 @@ class _RecommendPageState extends State<RecommendPage>
     final ios = theme.platform == TargetPlatform.iOS;
     final fontSize = MediaQuery.textScalerOf(context).scale(_tabFontSize);
     final hitHeight = math.max(
-      ios ? 44.0 : kMinInteractiveDimension,
+      ios ? 66.0 : kMinInteractiveDimension * 1.5,
       fontSize * 1.5 + 16,
     );
-    final barHeight = math.max(ios ? 34.0 : 40.0, fontSize * 1.5 + 8);
+    final barHeight = math.max(ios ? 51.0 : 60.0, fontSize * 1.5 + 8);
     final navInset =
         MediaQuery.paddingOf(context).bottom + widget.floatingBarInset;
     final wallInset = navInset + hitHeight;
@@ -233,8 +235,8 @@ class _RecommendPageState extends State<RecommendPage>
               right: 12,
               bottom: navInset,
               child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 540),
+                child: SizedBox(
+                  width: widget.categoryBarWidth ?? 540,
                   child: _buildTabBar(
                     context,
                     ios,
