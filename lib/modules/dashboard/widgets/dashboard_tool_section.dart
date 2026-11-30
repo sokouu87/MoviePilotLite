@@ -8,6 +8,7 @@ import 'package:moviepilot_mobile/modules/dashboard/controllers/dashboard_tools.
 import 'package:moviepilot_mobile/modules/dashboard/widgets/dashboard_widget_styles.dart';
 import 'package:moviepilot_mobile/modules/dynamic_form/utils/vuetify_mappings.dart';
 import 'package:moviepilot_mobile/modules/multifunction/models/multifunction_models.dart';
+import 'package:moviepilot_mobile/utils/size_formatter.dart';
 import 'package:moviepilot_mobile/widgets/app_glass_card.dart';
 
 class DashboardToolSection extends StatelessWidget {
@@ -40,6 +41,8 @@ class DashboardToolSection extends StatelessWidget {
                 modules: controller.utilities,
                 userCount: controller.userCount.value,
               );
+            case DashboardTool.sites:
+              return _buildSiteSection(controller.siteInfo);
           }
         }),
       ),
@@ -58,6 +61,39 @@ class DashboardToolSection extends StatelessWidget {
   Color get _textMuted => _palette.mutedText;
   Color get _primary => _palette.primary;
   Color get _secondary => _palette.coolAccent;
+
+  Widget _buildSiteSection(SiteDashboardInfo? info) {
+    final count = info?.siteCount;
+    final upload = info?.totalUpload;
+    final download = info?.totalDownload;
+    final summary = [
+      if (count != null) '$count 个站点',
+      if (upload != null && download != null)
+        '分享率 ${download > 0 ? (upload / download).toStringAsFixed(2) : '—'}',
+    ].join(' · ');
+    final lines = [
+      if (summary.isNotEmpty) summary,
+      if (upload != null && download != null)
+        '上传 ${SizeFormatter.formatSize(upload)} · 下载 ${SizeFormatter.formatSize(download)}',
+    ];
+    return _glassCard(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        leading: Icon(CupertinoIcons.globe, color: _primary),
+        title: const Text('站点管理'),
+        subtitle: Text(
+          lines.isEmpty ? (info == null ? '—' : '统计暂不可用') : lines.join('\n'),
+        ),
+        trailing: Icon(
+          CupertinoIcons.chevron_forward,
+          size: 16,
+          color: _textMuted,
+        ),
+        onTap: () => controller.openRoute('/site', DashboardTool.sites),
+      ),
+    );
+  }
+
   Widget _sectionHeader({
     required String title,
     String? trailing,

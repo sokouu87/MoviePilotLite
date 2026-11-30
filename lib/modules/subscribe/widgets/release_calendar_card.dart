@@ -24,10 +24,9 @@ class CalendarDayHeading extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? Colors.white
             : Colors.black,
-        fontSize: 25,
+        fontSize: 18,
         height: 1.22,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -.45,
+        fontWeight: FontWeight.w700,
       ),
     ),
   );
@@ -100,7 +99,7 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
           : dark
           ? const Color(0xFF20303E)
           : const Color(0xFFE4EEF6),
-      borderRadius: BorderRadius.circular(widget.grid ? 5 : 10),
+      borderRadius: BorderRadius.circular(widget.grid ? 5 : 8),
       clipBehavior: Clip.antiAlias,
       child: FutureBuilder<Map<String, dynamic>>(
         future: _details,
@@ -137,12 +136,12 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
                         ? const Color(0xFF263744)
                         : const Color(0xFFEBF3F8),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 2),
                       child: Text(
                         '+${releases.length - 1} 集',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: widget.grid ? 13 : 16,
+                          fontSize: 12,
                           height: 1.18,
                           color: foreground,
                         ),
@@ -169,8 +168,8 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
         : item.episodeLabel;
     final subtitle = TextStyle(
       color: secondary,
-      fontSize: widget.grid ? 13 : 16,
-      height: 1.18,
+      fontSize: widget.grid ? 12 : 13,
+      height: 1.2,
     );
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -181,16 +180,16 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: foreground,
-            fontSize: widget.grid ? 15 : 20,
-            height: 1.16,
+            fontSize: widget.grid ? 14 : 16,
+            height: 1.2,
             fontWeight: FontWeight.w600,
           ),
         ),
-        SizedBox(height: widget.grid ? 3 : 5),
+        const SizedBox(height: 2),
         if (summary.isNotEmpty)
           Text(
             summary,
-            maxLines: widget.grid ? 1 : 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: subtitle,
           ),
@@ -198,9 +197,9 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
           Text(
             [
               if (item.airTime.isNotEmpty) item.airTime,
-              if (platform.isNotEmpty) '在 $platform 上',
-            ].join(' '),
-            maxLines: widget.grid ? 1 : 2,
+              if (platform.isNotEmpty) platform,
+            ].join(' · '),
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: subtitle,
           ),
@@ -239,15 +238,15 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
     if (widget.grid) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [cover, const SizedBox(height: 6), text],
+        children: [cover, const SizedBox(height: 4), text],
       );
     }
     return Row(
       children: [
-        SizedBox(width: 80, child: cover),
+        SizedBox(width: 48, child: cover),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             child: text,
           ),
         ),

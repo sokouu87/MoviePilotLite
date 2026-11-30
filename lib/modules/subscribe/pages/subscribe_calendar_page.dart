@@ -21,15 +21,12 @@ enum _CalendarView {
   final IconData icon;
 }
 
-enum _CalendarFilter { all, series, movie, month, quarter, unlimited }
-
 class SubscribeCalendarPage extends StatefulWidget {
   const SubscribeCalendarPage({super.key})
     : isTab = false,
       calendarController = null,
       scrollController = null,
       subscriptionActions = null,
-      overflowAction = null,
       onRefresh = null,
       bottomInset = 24;
 
@@ -38,7 +35,6 @@ class SubscribeCalendarPage extends StatefulWidget {
     this.calendarController,
     this.scrollController,
     this.subscriptionActions,
-    this.overflowAction,
     this.onRefresh,
     this.bottomInset = 100,
   }) : isTab = true;
@@ -47,7 +43,6 @@ class SubscribeCalendarPage extends StatefulWidget {
   final SubscribeCalendarController? calendarController;
   final ScrollController? scrollController;
   final Widget? subscriptionActions;
-  final Widget? overflowAction;
   final Future<void> Function()? onRefresh;
   final double bottomInset;
 
@@ -113,46 +108,33 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
     }
   }
 
-  void _selectFilter(_CalendarFilter filter) {
-    _reposition(() {
-      switch (filter) {
-        case _CalendarFilter.all:
-          _kind = null;
-        case _CalendarFilter.series:
-          _kind = CalendarMediaKind.series;
-        case _CalendarFilter.movie:
-          _kind = CalendarMediaKind.movie;
-        case _CalendarFilter.month:
-          _days = 30;
-        case _CalendarFilter.quarter:
-          _days = 90;
-        case _CalendarFilter.unlimited:
-          _days = null;
-      }
-    });
-  }
+  PopupMenuEntry<VoidCallback> _choice(
+    String text,
+    bool selected,
+    VoidCallback update,
+  ) => PopupMenuItem<VoidCallback>(
+    value: () => _reposition(update),
+    height: 44,
+    child: Semantics(
+      selected: selected,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 24,
+            child: selected
+                ? const Icon(CupertinoIcons.check_mark, size: 17)
+                : null,
+          ),
+          Flexible(child: Text(text)),
+        ],
+      ),
+    ),
+  );
 
-  PopupMenuEntry<T> _choice<T>(T value, String text, bool selected) =>
-      PopupMenuItem<T>(
-        value: value,
-        height: 42,
-        child: Row(
-          children: [
-            SizedBox(
-              width: 24,
-              child: selected
-                  ? const Icon(CupertinoIcons.check_mark, size: 17)
-                  : null,
-            ),
-            Text(text),
-          ],
-        ),
-      );
-
-  PopupMenuEntry<_CalendarFilter> _section(String title) =>
-      PopupMenuItem<_CalendarFilter>(
+  PopupMenuEntry<VoidCallback> _section(String title) =>
+      PopupMenuItem<VoidCallback>(
         enabled: false,
-        height: 32,
+        height: 28,
         child: Text(
           title,
           style: Theme.of(context).textTheme.labelMedium?.copyWith(
@@ -161,7 +143,7 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
         ),
       );
 
-  Widget _pill(List<Widget> buttons) {
+  Widget _displayMenu() {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Center(
       child: DecoratedBox(
@@ -179,7 +161,43 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
             width: .6,
           ),
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: buttons),
+        child: PopupMenuButton<VoidCallback>(
+          tooltip: '显示选项',
+          icon: Icon(_view.icon, size: 22),
+          position: PopupMenuPosition.under,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          onSelected: (select) => select(),
+          itemBuilder: (_) => [
+            _section('内容'),
+            for (final (kind, label) in const [
+              (null, '全部'),
+              (CalendarMediaKind.series, '剧集'),
+              (CalendarMediaKind.movie, '电影'),
+            ])
+              _choice(label, _kind == kind, () => _kind = kind),
+            const PopupMenuDivider(),
+            _section('日期范围'),
+            for (final days in const [30, 90, null])
+              _choice(
+                days == null ? '全部' : '$days天',
+                _days == days,
+                () => _days = days,
+              ),
+            const PopupMenuDivider(),
+            _section('显示方式'),
+            for (final view in _CalendarView.values)
+              _choice(view.label, _view == view, () => _view = view),
+            if (!widget.isTab) ...[
+              const PopupMenuDivider(),
+              PopupMenuItem<VoidCallback>(
+                value: _scrollToToday,
+                child: const Text('回到今天'),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -187,24 +205,7 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
   @override
   Widget build(BuildContext context) {
     final background = calendarBackground(context);
-    final scaler = MediaQuery.textScalerOf(context);
     final width = MediaQuery.sizeOf(context).width;
-    // 给日期、筛选、视图和更多各保留一个标准点按目标，再核算两个订阅计数的空间。
-    final controlsWidth =
-        20 +
-        scaler.scale(18) * 2 +
-        10 +
-        3 * 48 +
-        10 +
-        18 +
-        (widget.overflowAction == null ? 0 : 48) +
-        72 +
-        5 * scaler.scale(13);
-    final countsBelow =
-        widget.subscriptionActions != null && width < controlsWidth;
-    final buttonShape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(16),
-    );
     return Scaffold(
       backgroundColor: background,
       appBar: AppBar(
@@ -212,12 +213,12 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
           '日历',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
         centerTitle: false,
         automaticallyImplyLeading: !widget.isTab,
-        titleSpacing: !widget.isTab && Navigator.of(context).canPop() ? 0 : 20,
-        toolbarHeight: 56,
+        titleSpacing: !widget.isTab && Navigator.of(context).canPop() ? 0 : 14,
+        toolbarHeight: kMinInteractiveDimension,
         backgroundColor: background,
         actionsIconTheme: IconThemeData(
           color: Theme.of(context).brightness == Brightness.dark
@@ -228,78 +229,17 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         actions: [
-          _pill([
-            IconButton(
-              icon: const Icon(CupertinoIcons.calendar, size: 26),
-              tooltip: '今天',
-              onPressed: _scrollToToday,
+          _displayMenu(),
+          if (widget.subscriptionActions != null) ...[
+            const SizedBox(width: 2),
+            // 将数字限在右半栏，给大字号的标题和显示按钮保留位置。
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width / 2),
+              child: widget.subscriptionActions,
             ),
-          ]),
-          const SizedBox(width: 10),
-          _pill([
-            PopupMenuButton<_CalendarFilter>(
-              tooltip: '筛选',
-              position: PopupMenuPosition.under,
-              shape: buttonShape,
-              icon: const Icon(
-                CupertinoIcons.line_horizontal_3_decrease,
-                size: 26,
-              ),
-              onSelected: _selectFilter,
-              itemBuilder: (_) => [
-                _section('内容'),
-                _choice(_CalendarFilter.all, '全部', _kind == null),
-                _choice(
-                  _CalendarFilter.series,
-                  '剧集',
-                  _kind == CalendarMediaKind.series,
-                ),
-                _choice(
-                  _CalendarFilter.movie,
-                  '电影',
-                  _kind == CalendarMediaKind.movie,
-                ),
-                const PopupMenuDivider(),
-                _section('日期范围'),
-                _choice(_CalendarFilter.month, '30天', _days == 30),
-                _choice(_CalendarFilter.quarter, '90天', _days == 90),
-                _choice(_CalendarFilter.unlimited, '全部', _days == null),
-              ],
-            ),
-            PopupMenuButton<_CalendarView>(
-              tooltip: '视图模式，${_view.label}',
-              position: PopupMenuPosition.under,
-              shape: buttonShape,
-              icon: Icon(_view.icon, size: 26),
-              onSelected: (view) => _reposition(() => _view = view),
-              itemBuilder: (_) => [
-                for (final view in _CalendarView.values)
-                  _choice(view, view.label, _view == view),
-              ],
-            ),
-          ]),
-          if (!countsBelow && widget.subscriptionActions != null) ...[
-            const SizedBox(width: 6),
-            widget.subscriptionActions!,
           ],
-          if (widget.overflowAction != null) widget.overflowAction!,
-          const SizedBox(width: 18),
+          const SizedBox(width: 8),
         ],
-        bottom: countsBelow
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(44),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 18),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: SizedBox(
-                      height: 44,
-                      child: widget.subscriptionActions,
-                    ),
-                  ),
-                ),
-              )
-            : null,
       ),
       body: SafeArea(
         top: false,
@@ -373,10 +313,10 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
                                         color: background,
                                         child: Padding(
                                           padding: const EdgeInsets.fromLTRB(
-                                            20,
-                                            16,
-                                            20,
-                                            16,
+                                            14,
+                                            8,
+                                            14,
+                                            4,
                                           ),
                                           child: CalendarDayHeading(
                                             day: day.date,
@@ -399,9 +339,9 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
                                               return Padding(
                                                 padding:
                                                     const EdgeInsets.fromLTRB(
-                                                      20,
+                                                      14,
                                                       0,
-                                                      20,
+                                                      14,
                                                       4,
                                                     ),
                                                 child: _row(
@@ -454,22 +394,19 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
   ) {
     if (_view == _CalendarView.list) {
       final releases = cards.single;
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: ReleaseCalendarCard(
-          key: ValueKey((day, releases.first.subscription.mediaKey)),
-          releases: releases,
-          loadMetadata: loadMetadata,
-        ),
+      return ReleaseCalendarCard(
+        key: ValueKey((day, releases.first.subscription.mediaKey)),
+        releases: releases,
+        loadMetadata: loadMetadata,
       );
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (int index = 0; index < columns; index++) ...[
-            if (index > 0) const SizedBox(width: 8),
+            if (index > 0) const SizedBox(width: 6),
             Expanded(
               child: index < cards.length
                   ? ReleaseCalendarCard(

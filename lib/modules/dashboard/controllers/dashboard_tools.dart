@@ -10,7 +10,8 @@ import 'package:moviepilot_mobile/utils/toast_util.dart';
 enum DashboardTool {
   downloader('下载器', 'downloadClients'),
   plugins('插件中心', 'pluginCenter'),
-  utilities('实用工具', 'utilities');
+  utilities('实用工具', 'utilities'),
+  sites('站点管理', 'siteManagement');
 
   const DashboardTool(this.label, this.id);
   final String label;
@@ -49,6 +50,14 @@ class DownloaderDashboardInfo {
   final List<DownloaderClientInfo> clients;
 }
 
+typedef SiteDashboardInfo = ({
+  int? siteCount,
+  double? totalUpload,
+  double? totalDownload,
+});
+
+typedef _SiteSession = ({String server, String token, int? userId});
+
 class DashboardTools {
   DashboardTools(this._appService, this._apiClient, this._log, this._isShown);
   final AppService _appService;
@@ -62,6 +71,35 @@ class DashboardTools {
   final userCount = RxnInt();
   final _pending = <DashboardTool, Future<void>>{};
   final _lastRefresh = <DashboardTool, DateTime>{};
+  final _siteInfo = Rxn<SiteDashboardInfo>();
+  _SiteSession? _siteSession;
+  int _siteGeneration = 0;
+
+  _SiteSession? get _currentSiteSession {
+    String normalize(String? url) =>
+        (url ?? '').trim().replaceFirst(RegExp(r'/+$'), '');
+    final profileServer = normalize(_appService.baseUrl);
+    final server = normalize(_apiClient.baseUrl ?? profileServer);
+    final token = _apiClient.token;
+    final login = _appService.loginResponse;
+    // 切换账号期间，等待服务器和令牌都就绪再发请求。
+    if (server.isEmpty ||
+        token == null ||
+        token.isEmpty ||
+        (profileServer.isNotEmpty && profileServer != server) ||
+        (login != null && login.accessToken != token)) {
+      return null;
+    }
+    return (server: server, token: token, userId: login?.userId);
+  }
+
+  SiteDashboardInfo? get siteInfo {
+    final info = _siteInfo.value;
+    return _siteSession == _currentSiteSession &&
+            canDisplay(DashboardTool.sites)
+        ? info
+        : null;
+  }
 
   List<MultifunctionItem> get utilities => utilityItems
       .where((item) => _appService.canAccessRoute(item.route))
@@ -71,10 +109,22 @@ class DashboardTools {
     DashboardTool.downloader => _appService.canAccessRoute('/downloader'),
     DashboardTool.plugins => _appService.canAccessRoute('/plugin'),
     DashboardTool.utilities => utilities.isNotEmpty,
+    DashboardTool.sites => _appService.canAccessRoute('/site'),
   };
 
   Future<void> refresh(DashboardTool tool, {bool force = false}) {
     if (!_isShown(tool) || !canDisplay(tool)) return Future.value();
+    if (tool == DashboardTool.sites) {
+      final session = _currentSiteSession;
+      if (session != _siteSession) {
+        _siteGeneration++;
+        _siteSession = session;
+        _siteInfo.value = null;
+        _pending.remove(tool);
+        _lastRefresh.remove(tool);
+      }
+      if (session == null) return Future.value();
+    }
     final pending = _pending[tool];
     if (pending != null) return pending;
     final last = _lastRefresh[tool];
@@ -84,9 +134,11 @@ class DashboardTools {
         DateTime.now().difference(last) < const Duration(minutes: 5)) {
       return Future.value();
     }
-    return _pending[tool] = _refresh(tool).whenComplete(() {
-      _pending.remove(tool);
+    late final Future<void> request;
+    request = _refresh(tool).whenComplete(() {
+      if (identical(_pending[tool], request)) _pending.remove(tool);
     });
+    return _pending[tool] = request;
   }
 
   Future<void> _refresh(DashboardTool tool) async {
@@ -105,11 +157,66 @@ class DashboardTools {
           } else {
             userCount.value = null;
           }
+        case DashboardTool.sites:
+          await _loadSiteInfo(_siteSession!);
+          return;
       }
       _lastRefresh[tool] = DateTime.now();
     } catch (error, stack) {
       if (tool == DashboardTool.downloader) downloaderLoadFailed.value = true;
       _log.handle(error, stackTrace: stack, message: '加载仪表盘${tool.label}失败');
+    }
+  }
+
+  Future<void> _loadSiteInfo(_SiteSession session) async {
+    final generation = _siteGeneration;
+    final (sites, traffic) = await (
+      _siteRows('/api/v1/site/', session),
+      _siteRows('/api/v1/site/userdata/latest', session),
+    ).wait;
+    if (generation != _siteGeneration ||
+        session != _currentSiteSession ||
+        !_isShown(DashboardTool.sites) ||
+        !canDisplay(DashboardTool.sites)) {
+      return;
+    }
+    double? total(String field) => traffic?.fold<double>(0, (sum, row) {
+      final bytes = _asDouble(row[field]);
+      return bytes.isFinite && bytes > 0 ? sum + bytes : sum;
+    });
+    _siteInfo.value = (
+      siteCount: sites
+          ?.where((row) => num.tryParse('${row['id']}') != -1)
+          .length,
+      totalUpload: total('upload'),
+      totalDownload: total('download'),
+    );
+    if (sites != null && traffic != null) {
+      _lastRefresh[DashboardTool.sites] = DateTime.now();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>?> _siteRows(
+    String path,
+    _SiteSession session,
+  ) async {
+    try {
+      final response = await _apiClient.get<dynamic>(
+        '${session.server}$path',
+        token: session.token,
+      );
+      final status = response.statusCode ?? 0;
+      if (status < 200 || status >= 300) return null;
+      final data = response.data;
+      final rows = data is Map && data['success'] != false
+          ? data['data']
+          : data;
+      return rows is List
+          ? rows.whereType<Map<String, dynamic>>().toList()
+          : null;
+    } catch (error, stack) {
+      _log.handle(error, stackTrace: stack, message: '加载仪表盘站点统计失败');
+      return null;
     }
   }
 

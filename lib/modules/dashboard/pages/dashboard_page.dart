@@ -114,7 +114,7 @@ class DashboardPage extends GetView<DashboardController> {
     final avatarStr = _dashboardBarAvatar();
     final palette = DashboardPalette.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isSuperuser = Get.find<AppService>().isSuperuser;
+    final appService = Get.find<AppService>();
 
     return AppBar(
       backgroundColor: Colors.transparent,
@@ -140,6 +140,8 @@ class DashboardPage extends GetView<DashboardController> {
       ),
       title: const Text(
         'Dashboard',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
       ),
       centerTitle: false,
@@ -149,7 +151,7 @@ class DashboardPage extends GetView<DashboardController> {
           icon: Icon(Icons.tune_rounded, size: 20, color: palette.mutedText),
           onPressed: () => _editDashboard(context),
         ),
-        if (isSuperuser)
+        if (appService.isSuperuser)
           Builder(
             builder: (context) {
               if (!Get.isRegistered<SystemMessageController>()) {
@@ -205,6 +207,16 @@ class DashboardPage extends GetView<DashboardController> {
           onPressed: () => _showProfile(context),
           child: _buildDashboardAvatar(avatarStr, palette),
         ),
+        if (appService.canAccessRoute('/settings'))
+          IconButton(
+            tooltip: '设置',
+            icon: Icon(
+              CupertinoIcons.settings,
+              size: 21,
+              color: palette.mutedText,
+            ),
+            onPressed: () => Get.toNamed('/settings'),
+          ),
       ],
     );
   }

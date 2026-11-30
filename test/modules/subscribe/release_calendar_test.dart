@@ -264,10 +264,11 @@ void main() {
             100 - ago,
           ),
         if (i == 1) _ep('2026-11-11', 1),
-        _ep('2026-11-30', 2),
+        {..._ep('2026-11-30', 2), if (i == 1) 'air_time': '21:30:00'},
         if (i == 1) _ep('2026-11-30', 3),
         if (i == 1) _ep('2026-12-03', 4),
         if (i == 1) _ep('2027-02-01', 5),
+        if (i == 1) _ep('2027-05-03', 6),
       ];
       api.data['/api/v1/media/tmdb:$i'] = {
         if (i == 1)
@@ -292,11 +293,6 @@ void main() {
                     TextButton(onPressed: () {}, child: const Text('61')),
                   ],
                 ),
-                overflowAction: IconButton(
-                  onPressed: () {},
-                  tooltip: '其他功能',
-                  icon: const Icon(Icons.more_horiz),
-                ),
               )
             : const SubscribeCalendarPage(),
         getPages: [
@@ -314,19 +310,51 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('主标签首屏直接显示完整日历、订阅计数与更多操作，卡身和多集底带直达详情', (tester) async {
+  Finder menuOption(String label) => find.descendant(
+    of: find.byType(PopupMenuItem<VoidCallback>),
+    matching: find.text(label),
+  );
+
+  Future<void> openMenu(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('显示选项'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> choose(
+    WidgetTester tester,
+    String label, {
+    int index = 0,
+  }) async {
+    final option = menuOption(label).at(index);
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('主标签的紧凑日程保留播出信息，多集底带和卡身都打开详情', (tester) async {
     await mount(tester, tab: true);
     expect(find.text('上映日历'), findsNothing);
     expect(find.byType(BackButton), findsNothing);
     expect(find.byType(ReleaseCalendarCard), findsWidgets);
+    final menu = find.byTooltip('显示选项');
     expect(
       tester.getCenter(find.text('18')).dy,
-      closeTo(tester.getCenter(find.byTooltip('今天')).dy, 2),
+      closeTo(tester.getCenter(menu).dy, 2),
     );
-    expect(find.byTooltip('其他功能'), findsOneWidget);
+    expect(
+      tester.getCenter(menu).dx,
+      lessThan(tester.getCenter(find.text('18')).dx),
+    );
+    expect(
+      tester.getCenter(find.text('18')).dx,
+      lessThan(tester.getCenter(find.text('61')).dx),
+    );
+    expect(find.byTooltip('今天'), findsNothing);
+    expect(find.byTooltip('筛选'), findsNothing);
+    expect(find.byTooltip('日历选项'), findsNothing);
     expect(find.text('星期一, 2026年11月30日'), findsOneWidget);
     expect(find.text('S1E2 · 第 2 集'), findsWidgets);
-    expect(find.text('在 ABC 上'), findsWidgets);
+    expect(find.text('21:30 · ABC'), findsOneWidget);
     expect(find.textContaining('00:00'), findsNothing);
     await tester.tap(find.text('+1 集'));
     await tester.pumpAndSettle();
@@ -343,49 +371,81 @@ void main() {
       of: find.byType(ReleaseCalendarCard).first,
       matching: find.byType(AspectRatio),
     );
-    expect(tester.getSize(firstPoster), const Size(80, 120));
-    expect(tester.getTopLeft(find.byType(ReleaseCalendarCard).first).dx, 20);
+    expect(tester.getSize(firstPoster), const Size(48, 72));
+    final group = find.ancestor(
+      of: find.text('+1 集'),
+      matching: find.byType(ReleaseCalendarCard),
+    );
+    expect(tester.getSize(group).height, lessThanOrEqualTo(92));
+    expect(tester.getTopLeft(group).dx, 14);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('筛选区间、电影筛选、列表和三列/五列网格在窄屏深色可切换', (tester) async {
+  testWidgets('窄屏在同一个菜单切换剧集与电影、各日期范围及五种视图', (tester) async {
     await mount(tester, tab: true, dark: true, width: 390);
     expect(
-      tester.getTopLeft(find.text('61')).dy,
-      greaterThan(tester.getBottomRight(find.byTooltip('今天')).dy),
+      tester.getCenter(find.text('61')).dy,
+      closeTo(tester.getCenter(find.byTooltip('显示选项')).dy, 2),
     );
     expect(find.text('星期一, 2027年2月1日'), findsNothing);
-    await tester.tap(find.byTooltip('筛选'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('90天'));
-    await tester.pumpAndSettle();
+    await openMenu(tester);
+    for (final heading in ['内容', '日期范围', '显示方式']) {
+      expect(menuOption(heading), findsOneWidget);
+    }
+    expect(menuOption('回到今天'), findsNothing);
+    await choose(tester, '90天');
     expect(find.text('星期一, 2027年2月1日', skipOffstage: false), findsOneWidget);
-    await tester.tap(find.byTooltip('视图模式，列表'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('网格'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.getSize(find.byType(ReleaseCalendarCard).first).width,
-      closeTo((390 - 40 - 16) / 3, .1),
-    );
-    await tester.tap(find.byTooltip('视图模式，网格'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('网格 x5'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.getSize(find.byType(ReleaseCalendarCard).first).width,
-      closeTo((390 - 40 - 32) / 5, .1),
-    );
-    await tester.tap(find.byTooltip('筛选'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('电影').last);
-    await tester.pumpAndSettle();
+    expect(find.text('星期一, 2027年5月3日', skipOffstage: false), findsNothing);
+    await openMenu(tester);
+    await choose(tester, '全部', index: 1);
+    expect(find.text('星期一, 2027年5月3日', skipOffstage: false), findsOneWidget);
+    await openMenu(tester);
+    await choose(tester, '30天');
+    expect(find.text('星期一, 2027年2月1日', skipOffstage: false), findsNothing);
+    for (final (label, columns) in [
+      ('网格', 3),
+      ('网格 x2', 2),
+      ('网格 x3', 3),
+      ('网格 x5', 5),
+      ('列表', 1),
+    ]) {
+      await openMenu(tester);
+      await choose(tester, label);
+      expect(
+        tester.getSize(find.byType(ReleaseCalendarCard).first).width,
+        closeTo((390 - 28 - 6 * (columns - 1)) / columns, .1),
+      );
+    }
+    await openMenu(tester);
+    await choose(tester, '剧集');
+    expect(find.text('电影片名'), findsNothing);
+    await openMenu(tester);
+    await choose(tester, '电影');
     expect(find.text('电影片名'), findsOneWidget);
     expect(find.text('订阅 1'), findsNothing);
+    await openMenu(tester);
+    await choose(tester, '全部');
+    expect(find.text('订阅 1'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('超过一百条旧排期时首次打开和点击今天均定位到今天，历史可回看且日期吸顶', (tester) async {
+  testWidgets('320 点宽和大字号下显示按钮与两个计数同排，菜单可滚到最后一项', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester, tab: true, width: 320);
+    final menu = find.byTooltip('显示选项');
+    for (final label in ['18', '61']) {
+      expect(
+        tester.getCenter(find.text(label)).dy,
+        closeTo(tester.getCenter(menu).dy, 2),
+      );
+    }
+    await openMenu(tester);
+    await choose(tester, '网格 x5');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('超过一百条旧排期时首次打开和重按底栏均定位到今天，历史可回看且日期吸顶', (tester) async {
     final external = ScrollController();
     addTearDown(external.dispose);
     await mount(
@@ -401,7 +461,7 @@ void main() {
         .position;
     final initial = tester.getTopLeft(heading).dy;
     expect(initial, inInclusiveRange(56, 110));
-    expect(position.pixels, greaterThan(12000));
+    expect(position.pixels, greaterThan(24 * 5 * 72));
     expect(
       api.requests.where((r) => r.path == '/api/v1/media/tmdb:512'),
       isEmpty,
@@ -412,7 +472,7 @@ void main() {
         skipOffstage: false,
       ),
     );
-    position.jumpTo(middle.constraints.precedingScrollExtent + 2 * 120);
+    position.jumpTo(middle.constraints.precedingScrollExtent + 2 * 72);
     await tester.pumpAndSettle();
     expect(
       api.requests.where((r) => r.path == '/api/v1/media/tmdb:512'),
@@ -437,7 +497,7 @@ void main() {
       tester.getBottomRight(find.byType(ReleaseCalendarCard).last).dy,
       lessThanOrEqualTo(541),
     );
-    await tester.tap(find.byTooltip('今天'));
+    SubscribeCalendarPage.returnToToday(external);
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(heading).dy, closeTo(initial, 1));
     expect(tester.takeException(), isNull);
@@ -477,5 +537,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BackButton), findsOneWidget);
     expect(api.requests.map((r) => r.path), ['/api/v1/subscribe/']);
+    await openMenu(tester);
+    await choose(tester, '回到今天');
+    expect(find.text('当前范围内没有上映安排'), findsOneWidget);
   });
 }

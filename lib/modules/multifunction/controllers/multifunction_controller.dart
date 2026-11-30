@@ -16,18 +16,6 @@ class SubscribeDashboardInfo {
   final int tvCount;
 }
 
-class SiteDashboardInfo {
-  const SiteDashboardInfo({
-    this.siteCount = 0,
-    this.totalUpload = 0,
-    this.totalDownload = 0,
-  });
-
-  final int siteCount;
-  final double totalUpload;
-  final double totalDownload;
-}
-
 class MultifunctionController extends GetxController {
   MultifunctionController({
     DateTime Function()? now,
@@ -47,16 +35,12 @@ class MultifunctionController extends GetxController {
   );
 
   final subscribeInfo = const SubscribeDashboardInfo().obs;
-  final siteInfo = const SiteDashboardInfo().obs;
   final subscribeDataReady = false.obs;
-  final siteDataReady = false.obs;
   int _subscriptionGeneration = 0;
   Future<void>? _loading;
   bool _requested = false;
 
   bool get canAccessSubscribe => _appService.canSubscribe;
-  bool get canAccessManage => _appService.canManage;
-  bool canOpen(String route) => _appService.canAccessRoute(route);
 
   SubscribeCalendarController get calendar =>
       Get.isRegistered<SubscribeCalendarController>()
@@ -80,19 +64,6 @@ class MultifunctionController extends GetxController {
     return _loading ??= refreshSubscribeSection(force: force).whenComplete(() {
       _loading = null;
     });
-  }
-
-  Future<void> refreshSites() async {
-    if (!canAccessManage) {
-      siteInfo.value = const SiteDashboardInfo();
-      siteDataReady.value = false;
-      return;
-    }
-    try {
-      if (await _loadSiteInfo()) siteDataReady.value = true;
-    } catch (error, stack) {
-      _log.handle(error, stackTrace: stack, message: '加载站点统计失败');
-    }
   }
 
   Future<void> handleRouteTap(String route) async {
@@ -214,62 +185,5 @@ class MultifunctionController extends GetxController {
           .toList();
     }
     throw const FormatException('订阅列表格式错误');
-  }
-
-  Future<bool> _loadSiteInfo() async {
-    if (!canAccessManage) {
-      siteInfo.value = const SiteDashboardInfo();
-      return false;
-    }
-    final siteResp = await _apiClient.get<dynamic>('/api/v1/site/');
-    var count = 0;
-    var siteOk = false;
-    if ((siteResp.statusCode ?? 0) < 400) {
-      final raw = siteResp.data;
-      if (raw is List) {
-        siteOk = true;
-        count = raw.where((e) {
-          if (e is! Map<String, dynamic>) return false;
-          return _asInt(e['id']) != -1;
-        }).length;
-      }
-    }
-
-    final userDataResp = await _apiClient.get<dynamic>(
-      '/api/v1/site/userdata/latest',
-    );
-    var totalUpload = 0.0;
-    var totalDownload = 0.0;
-    var userdataOk = false;
-    if ((userDataResp.statusCode ?? 0) < 400) {
-      final raw = userDataResp.data;
-      if (raw is List) {
-        userdataOk = true;
-        for (final item in raw.whereType<Map<String, dynamic>>()) {
-          totalUpload += _asDouble(item['upload']);
-          totalDownload += _asDouble(item['download']);
-        }
-      }
-    }
-    siteInfo.value = SiteDashboardInfo(
-      siteCount: count,
-      totalUpload: totalUpload,
-      totalDownload: totalDownload,
-    );
-    return siteOk || userdataOk;
-  }
-
-  int _asInt(dynamic value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    if (value is String) return int.tryParse(value) ?? 0;
-    return 0;
-  }
-
-  double _asDouble(dynamic value) {
-    if (value is double) return value;
-    if (value is num) return value.toDouble();
-    if (value is String) return double.tryParse(value) ?? 0;
-    return 0;
   }
 }

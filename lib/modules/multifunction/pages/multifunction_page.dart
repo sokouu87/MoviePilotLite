@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
 import 'package:moviepilot_mobile/modules/subscribe/pages/subscribe_calendar_page.dart';
-import 'package:moviepilot_mobile/utils/size_formatter.dart';
 
 class MultifunctionPage extends GetView<MultifunctionController> {
   const MultifunctionPage({
@@ -20,21 +17,11 @@ class MultifunctionPage extends GetView<MultifunctionController> {
   @override
   Widget build(BuildContext context) {
     final model = controller;
-    final canShowSites = model.canAccessManage;
-    final canShowSettings = model.canOpen('/settings');
-    final options = canShowSites || canShowSettings
-        ? IconButton(
-            tooltip: '日历选项',
-            icon: const Icon(CupertinoIcons.ellipsis_circle),
-            onPressed: () => _showOptions(context, model),
-          )
-        : null;
     if (!model.canAccessSubscribe) {
       return Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: false,
           title: const Text('日历'),
-          actions: [if (options != null) options],
         ),
         body: const Center(child: Text('当前账号没有订阅权限')),
       );
@@ -50,78 +37,25 @@ class MultifunctionPage extends GetView<MultifunctionController> {
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _CountButton(
-              label: '电影订阅',
-              icon: CupertinoIcons.film,
-              count: ready ? info.movieCount : null,
-              onTap: () => model.handleRouteTap('/subscribe-movie'),
+            Flexible(
+              child: _CountButton(
+                label: '电影订阅',
+                icon: CupertinoIcons.film,
+                count: ready ? info.movieCount : null,
+                onTap: () => model.handleRouteTap('/subscribe-movie'),
+              ),
             ),
-            _CountButton(
-              label: '剧集订阅',
-              icon: CupertinoIcons.tv,
-              count: ready ? info.tvCount : null,
-              onTap: () => model.handleRouteTap('/subscribe-tv'),
+            Flexible(
+              child: _CountButton(
+                label: '剧集订阅',
+                icon: CupertinoIcons.tv,
+                count: ready ? info.tvCount : null,
+                onTap: () => model.handleRouteTap('/subscribe-tv'),
+              ),
             ),
           ],
         );
       }),
-      overflowAction: options,
-    );
-  }
-
-  void _showOptions(BuildContext context, MultifunctionController model) {
-    if (model.canAccessManage) unawaited(model.refreshSites());
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (sheetContext) {
-        void select(String route) {
-          Navigator.of(sheetContext).pop();
-          unawaited(model.handleRouteTap(route));
-        }
-
-        return SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (model.canAccessManage)
-                Obx(() {
-                  final sites = model.siteInfo.value;
-                  final shareRatio = sites.totalDownload > 0
-                      ? (sites.totalUpload / sites.totalDownload)
-                            .toStringAsFixed(2)
-                      : '—';
-                  return ListTile(
-                    leading: const Icon(CupertinoIcons.globe),
-                    title: const Text('站点管理'),
-                    subtitle: model.siteDataReady.value
-                        ? Text(
-                            '${sites.siteCount} 个站点 · 分享率 $shareRatio\n上传 ${SizeFormatter.formatSize(sites.totalUpload)} · 下载 ${SizeFormatter.formatSize(sites.totalDownload)}',
-                          )
-                        : null,
-                    trailing: const Icon(
-                      CupertinoIcons.chevron_forward,
-                      size: 16,
-                    ),
-                    onTap: () => select('/site'),
-                  );
-                }),
-              if (model.canOpen('/settings'))
-                ListTile(
-                  leading: const Icon(CupertinoIcons.settings),
-                  title: const Text('设置'),
-                  trailing: const Icon(
-                    CupertinoIcons.chevron_forward,
-                    size: 16,
-                  ),
-                  onTap: () => select('/settings'),
-                ),
-            ],
-          ),
-        );
-      },
     );
   }
 }
@@ -160,9 +94,18 @@ class _CountButton extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, size: 19),
-                    const SizedBox(width: 4),
-                    Text(value, style: Theme.of(context).textTheme.labelLarge),
+                    Icon(icon, size: 18),
+                    const SizedBox(width: 3),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

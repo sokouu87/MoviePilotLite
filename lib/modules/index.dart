@@ -231,9 +231,10 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       _showTabPermissionDenied(tab);
       return;
     }
-    if (tab == MainTab.calendar && tab == _selectedTab) {
+    if (tab == MainTab.calendar) {
+      // 已打开的日历保留在 IndexedStack 中；切回和重按都定位到今天。
       SubscribeCalendarPage.returnToToday(_tabScrollControllers[tab.index]);
-      return;
+      if (tab == _selectedTab) return;
     }
     if (tab != _selectedTab) {
       if (_selectedTab == MainTab.search) {

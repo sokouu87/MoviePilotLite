@@ -59,10 +59,6 @@ class _RestrictedCalendar extends GetxController
   @override
   bool get canAccessSubscribe => false;
   @override
-  bool get canAccessManage => false;
-  @override
-  bool canOpen(String route) => false;
-  @override
   Future<void> refreshDashboard({bool force = false}) async {
     refreshes++;
   }
