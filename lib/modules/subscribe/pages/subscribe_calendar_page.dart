@@ -163,22 +163,24 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
 
   Widget _pill(List<Widget> buttons) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(30),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: dark
-              ? [const Color(0xFF2B3A46), const Color(0xFF202C37)]
-              : [Colors.white, const Color(0xFFEBF3F9)],
+    return Center(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(30),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: dark
+                ? [const Color(0xFF2B3A46), const Color(0xFF202C37)]
+                : [Colors.white, const Color(0xFFEBF3F9)],
+          ),
+          border: Border.all(
+            color: dark ? Colors.white24 : const Color(0xFFBBC6CF),
+            width: .6,
+          ),
         ),
-        border: Border.all(
-          color: dark ? Colors.white24 : const Color(0xFFBBC6CF),
-          width: .6,
-        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: buttons),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: buttons),
     );
   }
 
@@ -217,6 +219,11 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
         titleSpacing: !widget.isTab && Navigator.of(context).canPop() ? 0 : 20,
         toolbarHeight: 56,
         backgroundColor: background,
+        actionsIconTheme: IconThemeData(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? Colors.white
+              : Colors.black,
+        ),
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
