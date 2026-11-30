@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:moviepilot_mobile/modules/media_detail/services/douban_stills_service.dart';
 import 'package:moviepilot_mobile/modules/media_detail/utils/douban_id_resolver.dart';
 import 'package:moviepilot_mobile/modules/media_detail/widgets/douban_stills_section.dart';
+import 'package:moviepilot_mobile/theme/app_theme.dart';
 
 const scope = 'https://mp.example|5|movie|123';
 DoubanStill still(int i) => (
@@ -38,6 +39,7 @@ Future<void> seedImage(DoubanStill photo, {required bool full}) async {
 }
 
 Widget app(StillsLoader fn, {double before = 0}) => MaterialApp(
+  theme: AppTheme.lightTheme,
   home: Scaffold(
     body: SingleChildScrollView(
       child: Column(
@@ -248,6 +250,15 @@ void main() {
     await tester.tap(find.bySemanticsLabel('查看第 2 张剧照'));
     await tester.pumpAndSettle();
     expect(find.text('剧照 · 2'), findsOneWidget);
+    final title = tester.element(find.text('剧照 · 2'));
+    final closeIcon = tester.element(
+      find.descendant(
+        of: find.byType(CloseButton),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(DefaultTextStyle.of(title).style.color, Colors.white);
+    expect(IconTheme.of(closeIcon).color, Colors.white);
     expect(starts, [0, 32]);
     await tester.drag(find.byType(PageView), const Offset(-650, 0));
     await tester.pumpAndSettle();

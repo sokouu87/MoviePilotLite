@@ -361,6 +361,11 @@ class _StillsViewerState extends State<_StillsViewer> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
+        iconTheme: const IconThemeData(color: Colors.white),
+        actionsIconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: Theme.of(
+          context,
+        ).textTheme.titleMedium?.copyWith(color: Colors.white),
         leading: CloseButton(onPressed: () => Navigator.of(context).pop()),
         title: Text(_photos.isEmpty ? '剧照' : '剧照 · ${_index + 1}'),
         actions: [
