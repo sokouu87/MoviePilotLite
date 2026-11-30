@@ -17,6 +17,7 @@ import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunctio
 import 'package:moviepilot_mobile/modules/multifunction/pages/multifunction_page.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
+import 'package:moviepilot_mobile/services/server_api_version_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Api extends GetxService implements ApiClient {
@@ -253,8 +254,24 @@ void main() {
     expect(api.paths, isEmpty);
   });
 
-  testWidgets('更多首项是上映日历，电影剧集订阅随后显示，管理控件只在仪表盘', (tester) async {
-    Get.put(MultifunctionController());
+  testWidgets('主标签直接显示日程，右上数字打开各自订阅，管理入口按需加载', (tester) async {
+    api.payloads['/api/v1/subscribe/'] = [
+      {'type': '电视剧', 'name': '本季节目', 'tmdbid': 23, 'season': 1},
+      {'type': '电影', 'name': '待定电影'},
+      {'type': '音乐', 'name': '专辑'},
+    ];
+    api.payloads['/api/v1/tmdb/23/1'] = [
+      {
+        'air_date': '2026-11-30',
+        'season_number': 1,
+        'episode_number': 1,
+        'name': '归途',
+      },
+    ];
+    // 模拟平台资料损坏，已有的分集日程和主标签操作仍然可用。
+    api.payloads['/api/v1/media/tmdb:23'] = [];
+    Get.put(ServerApiVersionService(apiClient: api));
+    Get.put(MultifunctionController(now: () => DateTime(2026, 11, 30)));
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -266,33 +283,50 @@ void main() {
           home: const MultifunctionPage(),
           getPages: [
             GetPage(
-              name: '/subscribe-calendar',
-              page: () => const Scaffold(body: Text('完整日历')),
+              name: '/subscribe-movie',
+              page: () => const Scaffold(body: Text('电影订阅列表')),
+            ),
+            GetPage(
+              name: '/subscribe-tv',
+              page: () => const Scaffold(body: Text('剧集订阅列表')),
             ),
           ],
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester.getTopLeft(find.text('上映日历')).dy,
-        lessThan(tester.getTopLeft(find.text('订阅')).dy),
-      );
-      expect(find.text('电影订阅'), findsOneWidget);
-      expect(find.text('剧集订阅'), findsOneWidget);
-      for (final name in ['音乐订阅', '音乐库', '实用工具', '下载器', '插件中心']) {
-        expect(find.text(name), findsNothing);
+      expect(find.text('日历'), findsOneWidget);
+      expect(find.text('本季节目'), findsOneWidget);
+      expect(find.byTooltip('今天'), findsOneWidget);
+      expect(find.byTooltip('返回'), findsNothing);
+      expect(find.bySemanticsLabel('电影订阅，1'), findsOneWidget);
+      expect(find.bySemanticsLabel('剧集订阅，1'), findsOneWidget);
+      for (final oldTitle in [
+        '上映日历',
+        '订阅',
+        '音乐订阅',
+        '音乐库',
+        '实用工具',
+        '下载器',
+        '插件中心',
+      ]) {
+        expect(find.text(oldTitle), findsNothing);
       }
-      final first = tester.getRect(find.text('电影订阅'));
-      final second = tester.getRect(find.text('剧集订阅'));
-      if (size.width < 400) {
-        expect(first.bottom, lessThan(second.top));
-      } else {
-        expect(first.top, second.top);
-      }
+      expect(tester.takeException(), isNull);
     }
-    await tester.tap(find.text('上映日历'));
+    expect(api.paths.where((p) => p == '/api/v1/subscribe/'), hasLength(1));
+    expect(api.paths, isNot(contains('/api/v1/site/')));
+    for (final label in ['电影', '剧集']) {
+      await tester.tap(find.bySemanticsLabel('$label订阅，1'));
+      await tester.pumpAndSettle();
+      expect(find.text('$label订阅列表'), findsOneWidget);
+      Get.back<void>();
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byTooltip('日历选项'));
     await tester.pumpAndSettle();
-    expect(find.text('完整日历'), findsOneWidget);
+    expect(find.text('站点管理'), findsOneWidget);
+    expect(find.text('设置'), findsOneWidget);
+    expect(api.paths, contains('/api/v1/site/'));
   });
 
   testWidgets('从首页编辑，拖动控件、隐藏插件后立即按顺序渲染', (tester) async {

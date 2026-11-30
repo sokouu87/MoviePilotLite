@@ -16,8 +16,15 @@ class NativeGlassNavBarItem {
   /// The SF Symbol name to use for the tab icon.
   final String symbol;
 
+  /// 可选的日历图标日期，随标签一起更新。
+  final int? calendarDay;
+
   /// Creates a new [NativeGlassNavBarItem].
-  const NativeGlassNavBarItem({required this.label, required this.symbol});
+  const NativeGlassNavBarItem({
+    required this.label,
+    required this.symbol,
+    this.calendarDay,
+  }) : assert(calendarDay == null || (calendarDay >= 1 && calendarDay <= 31));
 }
 
 /// Represents an action button in the [NativeGlassNavBar].
@@ -43,6 +50,7 @@ class NativeGlassNavBar extends StatefulWidget {
   ///
   /// If [actionButton] is provided, supports up to 4 tabs, else supports up to 5 tabs.
   final List<NativeGlassNavBarItem> tabs;
+  final bool showLabels;
 
   /// An optional action button.
   ///
@@ -67,6 +75,7 @@ class NativeGlassNavBar extends StatefulWidget {
   const NativeGlassNavBar({
     super.key,
     required this.tabs,
+    this.showLabels = true,
     this.actionButton,
     required this.currentIndex,
     required this.onTap,
@@ -85,12 +94,16 @@ class NativeGlassNavBar extends StatefulWidget {
 
 class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
   MethodChannel? _channel;
+  bool _pendingUpdate = false;
   late Future<bool> _supportLiquidGlassFuture;
 
   void _updateNativeView() {
-    if (_channel != null) {
-      _channel!.invokeMethod('update', _createParams());
+    if (_channel == null) {
+      _pendingUpdate = true;
+      return;
     }
+    _pendingUpdate = false;
+    _channel!.invokeMethod('update', _createParams());
   }
 
   Future<bool> checkLiquidGlassSupport() async {
@@ -104,7 +117,9 @@ class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
   Map<String, dynamic> _createParams() {
     return {
       'labels': widget.tabs.map((e) => e.label).toList(),
+      'showLabels': widget.showLabels,
       'symbols': widget.tabs.map((e) => e.symbol).toList(),
+      'calendarDays': widget.tabs.map((e) => e.calendarDay ?? 0).toList(),
       'actionButtonSymbol': widget.actionButton?.symbol,
       'selectedIndex': widget.currentIndex,
       'isDark': Theme.of(context).brightness == Brightness.dark,
@@ -173,6 +188,7 @@ class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
                   widget.actionButton?.onTap();
                 }
               });
+              if (_pendingUpdate) _updateNativeView();
             },
           ),
         );

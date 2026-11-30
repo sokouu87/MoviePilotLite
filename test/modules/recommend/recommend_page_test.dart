@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/index.dart';
 import 'package:moviepilot_mobile/modules/main_tab.dart';
+import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
 import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_controller.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_feed.dart';
@@ -43,6 +47,25 @@ class _FixedRecommendations extends GetxController
 
   @override
   final RecommendFeed feed;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RestrictedCalendar extends GetxController
+    implements MultifunctionController {
+  int refreshes = 0;
+
+  @override
+  bool get canAccessSubscribe => false;
+  @override
+  bool get canAccessManage => false;
+  @override
+  bool canOpen(String route) => false;
+  @override
+  Future<void> refreshDashboard({bool force = false}) async {
+    refreshes++;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -160,6 +183,8 @@ Future<void> _mount(
 
 Finder get _cards => find.byType(RecommendItemCard);
 Finder get _wall => find.byType(CustomScrollView);
+Finder _category(String label) =>
+    find.descendant(of: find.byType(TabBar), matching: find.text(label));
 
 List<String?> _tabLabels(WidgetTester tester) => tester
     .widgetList<Text>(
@@ -184,7 +209,7 @@ void main() {
     await _mount(tester);
 
     expect(tester.widget<TabBar>(find.byType(TabBar)).controller?.index, 0);
-    expect(_tabLabels(tester), ['综合', '热门电影', '热门电视剧', '豆瓣热门动漫', '国产剧集榜']);
+    expect(_tabLabels(tester), ['综合', '电影', '电视剧', '动漫', '国产']);
     expect(find.text('doubanMovies 1-1'), findsOneWidget);
     expect(find.text('doubanGlobal 1-1'), findsOneWidget);
 
@@ -225,7 +250,7 @@ void main() {
     final combinedOffset = scrollController.offset;
     expect(combinedOffset, greaterThan(0));
 
-    await tester.tap(find.text('热门电影'));
+    await tester.tap(_category('电影'));
     await tester.pumpAndSettle();
     expect(scrollController.offset, 0);
     expect(find.text('tmdbMovies 1-1'), findsOneWidget);
@@ -238,7 +263,7 @@ void main() {
     await tester.tap(find.text('综合'));
     await tester.pumpAndSettle();
     expect(scrollController.offset, closeTo(combinedOffset, 1));
-    await tester.tap(find.text('热门电影'));
+    await tester.tap(_category('电影'));
     await tester.pumpAndSettle();
     expect(scrollController.offset, closeTo(moviesOffset, 1));
 
@@ -259,14 +284,14 @@ void main() {
     expect(scrollController.offset, closeTo(moviesOffset, 1));
     expect(find.text(item.title!).hitTestable(), findsOneWidget);
 
-    await tester.tap(find.text('热门电视剧'));
+    await tester.tap(_category('电视剧'));
     await tester.pumpAndSettle();
     expect(find.text('doubanGlobal 1-1'), findsOneWidget);
     expect(find.text('tmdbSeries 1-1'), findsOneWidget);
     expect(find.text('tmdbMovies 1-1'), findsNothing);
   });
 
-  testWidgets('主界面夜间模式下推荐居中，分类紧贴浮动底栏，末排与已到底完整可见', (tester) async {
+  testWidgets('主界面只显示图标，仪表盘居中，分类紧贴底栏，末排与已到底完整可见', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.padding = const FakeViewPadding(bottom: 24, top: 30);
@@ -281,7 +306,7 @@ void main() {
     await tester.pumpWidget(
       GetMaterialApp(
         theme: AppTheme.darkTheme.copyWith(platform: TargetPlatform.android),
-        home: Index(initialIndex: MainTab.recommend.index),
+        home: const Index(initialIndex: 2),
       ),
     );
     await tester.pumpAndSettle();
@@ -291,15 +316,32 @@ void main() {
         .first;
     final bar = find.byType(TabBar);
     expect(tester.getBottomLeft(bar).dy, closeTo(tester.getTopLeft(nav).dy, 1));
-    expect(tester.getCenter(find.byTooltip('推荐')).dx, 195);
-    final centers = [
-      '仪表盘',
-      '探索',
-      '推荐',
-      '更多',
-      '搜索',
-    ].map((label) => tester.getCenter(find.byTooltip(label)).dx).toList();
+    expect(tester.getCenter(find.byTooltip('仪表盘')).dx, 195);
+    const labels = ['探索', '日历', '仪表盘', '推荐', '搜索'];
+    final centers = labels
+        .map((label) => tester.getCenter(find.byTooltip(label)).dx)
+        .toList();
     expect(centers, orderedEquals(centers.toList()..sort()));
+    for (final label in labels) {
+      expect(
+        find.descendant(of: nav, matching: find.text(label)),
+        findsNothing,
+      );
+      final target = find.byTooltip(label);
+      expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(target).width, greaterThanOrEqualTo(48));
+      expect(
+        tester
+            .getCenter(find.descendant(of: target, matching: find.byType(Icon)))
+            .dy,
+        tester.getCenter(nav).dy,
+      );
+      final semantics = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(
+        semantics.flagsCollection.isSelected,
+        label == '推荐' ? Tristate.isTrue : Tristate.isFalse,
+      );
+    }
 
     await tester.drag(_wall, const Offset(0, -24000));
     await tester.pumpAndSettle();
@@ -333,6 +375,136 @@ void main() {
     expect(find.text('搜索').hitTestable(), findsOneWidget);
   });
 
+  testWidgets(
+    '日历图标跨年和回到前台时更新，榜单请求和当前标签不变',
+    (tester) async {
+      var now = DateTime(2026, 12, 31, 23, 59, 55).toUtc();
+      final loads = <RecommendFeedSource>[];
+      final feed = RecommendFeed(
+        loadPage: (source, page) {
+          loads.add(source);
+          return _stablePage(source, page);
+        },
+        now: () => now,
+      );
+      addTearDown(feed.dispose);
+      Get.put<IosWidgetNavigationService>(IosWidgetNavigationService());
+      Get.put<RecommendController>(_FixedRecommendations(feed));
+      final calendar = _RestrictedCalendar();
+      Get.put<MultifunctionController>(calendar);
+
+      final ios = defaultTargetPlatform == TargetPlatform.iOS;
+      final nativeConfigs = <Map>[];
+      late MethodChannel viewChannel;
+      var createdViews = 0;
+      if (ios) {
+        final messenger = tester.binding.defaultBinaryMessenger;
+        const check = MethodChannel('native_liquid_tab_bar');
+        messenger.setMockMethodCallHandler(check, (_) async => true);
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+          call,
+        ) async {
+          if (call.method == 'create') {
+            createdViews++;
+            final args = call.arguments as Map;
+            expect(args['viewType'], 'NativeTabBar');
+            final bytes = args['params'] as Uint8List;
+            nativeConfigs.add(
+              const StandardMessageCodec().decodeMessage(
+                    ByteData.sublistView(bytes),
+                  )
+                  as Map,
+            );
+            viewChannel = MethodChannel('NativeTabBar_${args['id']}');
+            messenger.setMockMethodCallHandler(viewChannel, (update) async {
+              expect(update.method, 'update');
+              nativeConfigs.add(update.arguments as Map);
+              return null;
+            });
+            addTearDown(
+              () => messenger.setMockMethodCallHandler(viewChannel, null),
+            );
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(check, null);
+          messenger.setMockMethodCallHandler(
+            SystemChannels.platform_views,
+            null,
+          );
+        });
+      }
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: Index(initialTab: MainTab.recommend, now: () => now),
+        ),
+      );
+      await tester.pumpAndSettle();
+      void expectDay(int day, {MainTab selected = MainTab.recommend}) {
+        if (ios) {
+          expect(nativeConfigs.last['labels'], ['探索', '日历', '仪表盘', '推荐', '搜索']);
+          expect(nativeConfigs.last['showLabels'], isFalse);
+          expect(nativeConfigs.last['calendarDays'], [0, day, 0, 0, 0]);
+          expect(nativeConfigs.last['selectedIndex'], selected.index);
+          expect(createdViews, 1);
+        } else {
+          final tab = find.byTooltip('日历');
+          expect(
+            find.descendant(of: tab, matching: find.text('$day')),
+            findsOneWidget,
+          );
+        }
+        expect(
+          selected == MainTab.calendar
+              ? find.text('当前账号没有订阅权限').hitTestable()
+              : _category('综合').hitTestable(),
+          findsOneWidget,
+        );
+        expect(loads, unorderedEquals(RecommendFeedTab.combined.sources));
+      }
+
+      Future<void> selectCalendar() async {
+        if (ios) {
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            viewChannel.name,
+            viewChannel.codec.encodeMethodCall(
+              MethodCall('valueChanged', {'index': MainTab.calendar.index}),
+            ),
+            (_) {},
+          );
+        } else {
+          await tester.tap(find.byTooltip('日历'));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      expectDay(31);
+      now = DateTime(2027, 1, 1).toUtc();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expectDay(1);
+
+      await selectCalendar();
+      expectDay(1, selected: MainTab.calendar);
+      expect(calendar.refreshes, 1);
+      await selectCalendar();
+      expect(calendar.refreshes, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      now = DateTime(2027, 1, 4, 14).toUtc();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expectDay(4, selected: MainTab.calendar);
+      expect(calendar.refreshes, 1);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets('$platform 分类条贴着主底栏，点按和左右滑动同步，取消滑动不加载相邻榜单', (tester) async {
       final loads = <RecommendFeedSource>[];
@@ -358,7 +530,7 @@ void main() {
       final view = find.byType(TabBarView);
       int index() => tester.widget<TabBar>(categories).controller!.index;
 
-      await tester.tap(find.text('热门电视剧').hitTestable());
+      await tester.tap(_category('电视剧').hitTestable());
       await tester.pumpAndSettle();
       expect(index(), RecommendFeedTab.series.index);
       final drag = await tester.startGesture(tester.getCenter(view));
@@ -637,13 +809,13 @@ void main() {
 
     await tester.drag(find.byType(TabBar), const Offset(-300, 0));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel(RegExp('国产剧集榜')), findsWidgets);
-    await tester.tap(find.text('国产剧榜').hitTestable());
+    expect(find.bySemanticsLabel(RegExp('国产')), findsWidgets);
+    await tester.tap(_category('国产').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('doubanDomestic 1-1'), findsOneWidget);
 
-    expect(find.bySemanticsLabel(RegExp('豆瓣热门动漫')), findsWidgets);
-    await tester.tap(find.text('豆瓣动漫').hitTestable());
+    expect(find.bySemanticsLabel(RegExp('动漫')), findsWidgets);
+    await tester.tap(_category('动漫').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('doubanAnimation 1-1'), findsOneWidget);
     expect(tester.takeException(), isNull);

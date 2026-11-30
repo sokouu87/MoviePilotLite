@@ -126,8 +126,17 @@ void main() {
       fast: false,
     ),
     (
-      name: '旧版探索编号恢复到第二位且仍须探测网络',
+      name: '旧版探索编号恢复到第一位且仍须探测网络',
       tab: 2,
+      allowed: true,
+      cacheUser: 1,
+      cacheServer: _server,
+      cacheAge: 0,
+      fast: false,
+    ),
+    (
+      name: '旧版更多编号恢复到第二位日历',
+      tab: 3,
       allowed: true,
       cacheUser: 1,
       cacheServer: _server,
@@ -194,15 +203,18 @@ void main() {
             ),
             GetPage(
               name: '/main',
-              page: () =>
-                  Scaffold(body: Text('启动标签 ${Get.arguments['initialIndex']}')),
+              page: () => Scaffold(
+                body: Text(
+                  '启动标签 ${(Get.arguments['initialTab'] as MainTab).index}',
+                ),
+              ),
             ),
           ],
         ),
       );
       await tester.pumpAndSettle();
       final login = Get.find<LoginController>();
-      final expectedPosition = const [0, 2, 1, 3, 4][scenario.tab];
+      final expectedPosition = const [2, 3, 0, 1, 4][scenario.tab];
       if (scenario.fast) {
         expect(auth.probes, isEmpty);
         expect(app.hasRecommendSession, isTrue);
@@ -230,22 +242,29 @@ void main() {
 
   test('主导航显示顺序与旧版设置双向兼容', () {
     expect(MainTab.values.map((tab) => tab.label), [
-      '仪表盘',
       '探索',
+      '日历',
+      '仪表盘',
       '推荐',
-      '更多',
       '搜索',
     ]);
     for (final (oldId, tab) in [
       (0, MainTab.dashboard),
       (1, MainTab.recommend),
       (2, MainTab.discover),
-      (3, MainTab.more),
+      (3, MainTab.calendar),
       (4, MainTab.search),
     ]) {
       expect(MainTab.fromPreference(oldId), tab);
       expect(tab.preferenceId, oldId);
     }
     expect(MainTab.fromPreference(null), isNull);
+    expect(List.generate(5, MainTab.fromLegacyIndex), [
+      MainTab.dashboard,
+      MainTab.discover,
+      MainTab.recommend,
+      MainTab.calendar,
+      MainTab.search,
+    ]);
   });
 }

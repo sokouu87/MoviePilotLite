@@ -276,10 +276,15 @@ class SubscribeCalendarController extends GetxController {
   }
 
   /// 平台信息在媒体详情中，只有可见剧目的卡片才加载。同一剧的各季、各集共用请求。
-  Future<Map<String, dynamic>> presentationFor(CalendarSubscription sub) {
+  Future<Map<String, dynamic>> presentationFor(CalendarSubscription sub) async {
     final session = _currentSession;
-    if (session == null || session != _scope) return Future.value({});
-    return _detailsFor(session, sub);
+    if (session == null || session != _scope) return {};
+    try {
+      return await _detailsFor(session, sub);
+    } catch (_) {
+      // 海报和播出平台是补充信息，获取失败仍显示已有的排期。
+      return {};
+    }
   }
 
   Future<Map<String, dynamic>> _detailsFor(

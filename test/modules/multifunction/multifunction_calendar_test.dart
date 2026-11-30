@@ -415,90 +415,31 @@ void main() {
     },
   );
 
-  test(
-    'keeps per-category subscribe posters instead of truncating globally',
-    () async {
-      api.subscribes = [
-        for (var i = 1; i <= 10; i++) _subscription(i, type: '电影'),
-        _subscription(11, type: '电视剧'),
-        _subscription(12, type: '音乐'),
-      ];
-
-      await controller.refreshSubscribeSection();
-
-      final items = controller.subscribeInfo.value.posterItems;
-      expect(items.where((e) => e.route == '/subscribe-movie'), hasLength(3));
-      expect(items.where((e) => e.route == '/subscribe-tv'), hasLength(1));
-      expect(items.where((e) => e.route == '/subscribe-music'), isEmpty);
-    },
-  );
-
-  test(
-    'falls back to backdrop when the subscription poster is empty',
-    () async {
-      api.subscribes = [
-        {
-          ..._subscription(1),
-          'poster': '',
-          'backdrop': 'https://image.test/1-backdrop.jpg',
-        },
-      ];
-
-      await controller.refreshSubscribeSection();
-
-      final item = controller.subscribeInfo.value.posterItems.single;
-      expect(item.poster, 'https://image.test/1-backdrop.jpg');
-      expect(
-        api.paths.where((path) => path == '/api/v1/media/search'),
-        isEmpty,
-      );
-    },
-  );
-
-  test('只为可见的影视订阅补图，不发音乐搜索请求', () async {
+  test('日历数字统计账号的电影和剧集订阅，未定档和暂缺媒体编号也计数', () async {
     api.subscribes = [
-      for (var id = 1; id <= 10; id++)
-        {..._subscription(id, type: '音乐'), 'poster': ''},
-      {..._subscription(11), 'poster': ''},
+      {..._subscription(1, type: '电影'), 'tmdbid': null},
+      _subscription(2, type: 'movie'),
+      _subscription(3, type: '剧集'),
+      _subscription(4, type: 'TV'),
+      _subscription(5, type: '音乐'),
     ];
-    api.payloads['/api/v1/media/search'] = [
-      {'type': '电视剧', 'title': '剧集 11', 'poster': 'https://cover.test/tv.jpg'},
-    ];
-
     await controller.refreshSubscribeSection();
-    await _waitFor(() => controller.subscribeInfo.value.posterItems.isNotEmpty);
-    expect(
-      controller.subscribeInfo.value.posterItems.single.poster,
-      'https://cover.test/tv.jpg',
-    );
-    expect(
-      api.paths.where((path) => path == '/api/v1/media/search'),
-      hasLength(1),
-    );
-    expect(api.queries['/api/v1/media/search']?['type'], 'media');
+    expect(controller.subscribeInfo.value.movieCount, 2);
+    expect(controller.subscribeInfo.value.tvCount, 2);
+    expect(controller.subscribeDataReady.value, isTrue);
+    expect(api.paths.where((p) => p == '/api/v1/media/search'), isEmpty);
   });
 
-  test('更多刷新与日历共用一份订阅，不启动仪表盘管理请求', () async {
+  test('日历数据与右上计数共用一次订阅请求，不预载管理入口', () async {
     api.subscribes = [_subscription(7)];
     await controller.refreshDashboard();
     expect(api.paths, ['/api/v1/subscribe/', '/api/v1/tmdb/7/1']);
     api.paths.clear();
-    // 再进更多仍更新订阅数量，未变更的日历可复用上次结果。
+    // 再进日历仍更新订阅数量，未变更的日历可复用上次结果。
     await controller.refreshDashboard();
     expect(api.paths, ['/api/v1/subscribe/']);
     api.paths.clear();
     await controller.refreshDashboard(force: true);
     expect(api.paths, ['/api/v1/subscribe/', '/api/v1/tmdb/7/1']);
   });
-}
-
-Future<void> _waitFor(
-  bool Function() condition, {
-  String reason = 'condition not met in time',
-}) async {
-  for (var i = 0; i < 200; i++) {
-    if (condition()) return;
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail(reason);
 }

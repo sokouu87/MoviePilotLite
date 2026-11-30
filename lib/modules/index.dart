@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_floating_bottom_bar/flutter_floating_bottom_bar.dart';
 import 'package:get/get.dart';
@@ -14,6 +16,7 @@ import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_contro
 import 'package:moviepilot_mobile/modules/recommend/pages/recommend_page.dart';
 import 'package:moviepilot_mobile/modules/search/controllers/search_index_controller.dart';
 import 'package:moviepilot_mobile/modules/search/pages/search_index_page.dart';
+import 'package:moviepilot_mobile/modules/subscribe/pages/subscribe_calendar_page.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/services/ios_widget_navigation_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,15 +24,22 @@ import 'package:moviepilot_mobile/utils/prefs_keys.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 
 class Index extends StatefulWidget {
-  const Index({super.key, this.initialIndex});
+  const Index({
+    super.key,
+    this.initialTab,
+    this.initialIndex,
+    this.now = DateTime.now,
+  });
 
+  final MainTab? initialTab;
   final int? initialIndex;
+  final DateTime Function() now;
 
   @override
   State<Index> createState() => _IndexState();
 }
 
-class _IndexState extends State<Index> {
+class _IndexState extends State<Index> with WidgetsBindingObserver {
   static const _floatingBarHeight = 58.0;
   static const _floatingBarOffset = 16.0;
   final _appService = Get.find<AppService>();
@@ -38,6 +48,8 @@ class _IndexState extends State<Index> {
   // reparented rather than torn down when the Scaffold body swaps between the
   // floating bottom bar and the bare stack (e.g. when hiding the nav bar).
   final _tabBodyKey = GlobalKey();
+  late int _calendarDay;
+  Timer? _midnight;
   late final List<ScrollController> _tabScrollControllers;
   MainTab _selectedTab = MainTab.dashboard;
   bool _initialIndexApplied = false;
@@ -51,12 +63,18 @@ class _IndexState extends State<Index> {
 
   List<NativeGlassNavBarItem> get _nativeTabs => [
     for (final tab in MainTab.values)
-      NativeGlassNavBarItem(label: tab.label, symbol: tab.symbol),
+      NativeGlassNavBarItem(
+        label: tab.label,
+        symbol: tab.symbol,
+        calendarDay: tab == MainTab.calendar ? _calendarDay : null,
+      ),
   ];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _calendarDay = _scheduleNextMidnight();
     _supportsNativeGlassNavBar = LiquidGlassHelper.isLiquidGlassSupported();
     _tabScrollControllers = List.generate(
       MainTab.values.length,
@@ -79,6 +97,30 @@ class _IndexState extends State<Index> {
     });
   }
 
+  int _scheduleNextMidnight() {
+    final now = widget.now().toLocal();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
+    _midnight?.cancel();
+    _midnight = Timer(nextMidnight.difference(now), _refreshCalendarDay);
+    return now.day;
+  }
+
+  void _refreshCalendarDay() {
+    final day = _scheduleNextMidnight();
+    if (day != _calendarDay) setState(() => _calendarDay = day);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshCalendarDay();
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _midnight?.cancel();
+    }
+  }
+
   Future<void> _runPluginAutoBackupOnLaunch() async {
     if (!_appService.hasLoggedInSession) return;
     if (!_appService.canManage) return;
@@ -93,6 +135,8 @@ class _IndexState extends State<Index> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
     for (final controller in _tabScrollControllers) {
       controller.dispose();
     }
@@ -100,19 +144,18 @@ class _IndexState extends State<Index> {
   }
 
   void _applyInitialIndex() {
-    final raw = widget.initialIndex;
-    if (raw != null) {
-      _selectedTab = MainTab.values[raw.clamp(0, MainTab.values.length - 1)];
-      _initialIndexApplied = true;
-      return;
-    }
     final args = Get.arguments;
-    if (args is Map && args['initialIndex'] is int) {
-      _selectedTab =
-          MainTab.values[(args['initialIndex'] as int).clamp(
-            0,
-            MainTab.values.length - 1,
-          )];
+    final entry =
+        widget.initialTab ??
+        widget.initialIndex ??
+        (args is Map ? args['initialTab'] ?? args['initialIndex'] : null);
+    final tab = switch (entry) {
+      MainTab tab => tab,
+      int index => MainTab.fromLegacyIndex(index),
+      _ => null,
+    };
+    if (tab != null) {
+      _selectedTab = tab;
       _initialIndexApplied = true;
     }
   }
@@ -188,6 +231,10 @@ class _IndexState extends State<Index> {
       _showTabPermissionDenied(tab);
       return;
     }
+    if (tab == MainTab.calendar && tab == _selectedTab) {
+      SubscribeCalendarPage.returnToToday(_tabScrollControllers[tab.index]);
+      return;
+    }
     if (tab != _selectedTab) {
       if (_selectedTab == MainTab.search) {
         Get.find<SearchIndexController>().focusNode.unfocus();
@@ -202,15 +249,17 @@ class _IndexState extends State<Index> {
         }
       });
     }
-    if (tab == MainTab.more && Get.isRegistered<MultifunctionController>()) {
+    if (tab == MainTab.calendar &&
+        Get.isRegistered<MultifunctionController>()) {
       Get.find<MultifunctionController>().refreshDashboard();
     }
   }
 
   void _onTabTap(int index) {
     final before = _selectedTab;
-    _handleTabTap(MainTab.values[index]);
-    if (before == _selectedTab) {
+    final target = MainTab.values[index];
+    _handleTabTap(target);
+    if (before == _selectedTab && target != before) {
       setState(() {});
     }
   }
@@ -232,20 +281,24 @@ class _IndexState extends State<Index> {
 
   Widget _buildTabPage(MainTab tab, bool floatingBar) {
     final scrollController = _tabScrollControllers[tab.index];
+    final floatingBarInset = floatingBar
+        ? _floatingBarHeight + _floatingBarOffset
+        : 0.0;
     switch (tab) {
       case MainTab.dashboard:
         return DashboardPage(scrollController: scrollController);
       case MainTab.recommend:
         return RecommendPage(
           scrollController: scrollController,
-          floatingBarInset: floatingBar
-              ? _floatingBarHeight + _floatingBarOffset
-              : 0,
+          floatingBarInset: floatingBarInset,
         );
       case MainTab.discover:
         return DiscoverPage(scrollController: scrollController);
-      case MainTab.more:
-        return MultifunctionPage(scrollController: scrollController);
+      case MainTab.calendar:
+        return MultifunctionPage(
+          scrollController: scrollController,
+          floatingBarInset: floatingBarInset,
+        );
       case MainTab.search:
         return SearchIndexPage(scrollController: scrollController);
     }
@@ -292,6 +345,7 @@ class _IndexState extends State<Index> {
                   label: tab.label,
                   icon: tab.icon,
                   selectedIcon: tab.selectedIcon,
+                  calendarDay: tab == MainTab.calendar ? _calendarDay : null,
                   selected: _selectedTab == tab,
                   onTap: () => _onTabTap(tab.index),
                 ),
@@ -343,6 +397,7 @@ class _IndexState extends State<Index> {
             bottomNavigationBar: useNativeGlass && !hideNav
                 ? NativeGlassNavBar(
                     tabs: _nativeTabs,
+                    showLabels: false,
                     currentIndex: allowedTab.index,
                     tintColor: Theme.of(context).primaryColor,
                     onTap: _onTabTap,
@@ -360,6 +415,7 @@ class _FloatingTabItem extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.selectedIcon,
+    required this.calendarDay,
     required this.selected,
     required this.onTap,
   });
@@ -367,6 +423,7 @@ class _FloatingTabItem extends StatelessWidget {
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+  final int? calendarDay;
   final bool selected;
   final VoidCallback onTap;
 
@@ -377,31 +434,60 @@ class _FloatingTabItem extends StatelessWidget {
         ? colorScheme.primary
         : colorScheme.onSurfaceVariant.withValues(alpha: 0.72);
 
-    return Tooltip(
-      message: label,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(selected ? selectedIcon : icon, color: color, size: 22),
-              const SizedBox(height: 2),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: color,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    final glyph = Icon(selected ? selectedIcon : icon, color: color, size: 24);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      value: calendarDay == null ? null : '今天$calendarDay日',
+      child: Tooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(24),
+          child: SizedBox.expand(
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: selected
+                      ? colorScheme.primary.withValues(alpha: 0.12)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: ExcludeSemantics(
+                    child: calendarDay == null
+                        ? glyph
+                        : Stack(
+                            children: [
+                              glyph,
+                              Positioned(
+                                top: 9,
+                                left: 2,
+                                right: 2,
+                                child: Text(
+                                  '$calendarDay',
+                                  textAlign: TextAlign.center,
+                                  textScaler: TextScaler.noScaling,
+                                  style: TextStyle(
+                                    color: color,
+                                    fontSize: 10,
+                                    height: 1,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),

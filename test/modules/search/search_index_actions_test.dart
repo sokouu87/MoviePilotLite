@@ -134,7 +134,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(
       GetMaterialApp(
-        home: const Index(initialIndex: 0),
+        home: const Index(),
         getPages: [
           GetPage<void>(
             name: '/search-media-result',
@@ -153,6 +153,7 @@ void main() {
       ),
     );
     await _frames(tester);
+    expect(find.byIcon(Icons.home_rounded).hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('搜索'));
     await _frames(tester);
   }

@@ -12,13 +12,8 @@ Color calendarBackground(BuildContext context) =>
     : const Color(0xFFF3F7FB);
 
 class CalendarDayHeading extends StatelessWidget {
-  const CalendarDayHeading({
-    super.key,
-    required this.day,
-    this.compact = false,
-  });
+  const CalendarDayHeading({super.key, required this.day});
   final DateTime? day;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -29,7 +24,7 @@ class CalendarDayHeading extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? Colors.white
             : Colors.black,
-        fontSize: compact ? 17 : 25,
+        fontSize: 25,
         height: 1.22,
         fontWeight: FontWeight.w800,
         letterSpacing: -.45,
@@ -42,12 +37,10 @@ class ReleaseCalendarCard extends StatefulWidget {
   const ReleaseCalendarCard({
     super.key,
     required this.releases,
-    this.compact = false,
     this.grid = false,
     this.loadMetadata = true,
   });
   final List<CalendarRelease> releases;
-  final bool compact;
   final bool grid;
   final bool loadMetadata;
 
@@ -68,7 +61,7 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
       final box = context.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) return;
       final viewport = RenderAbstractViewport.maybeOf(box);
-      if (viewport != null && !widget.compact) {
+      if (viewport != null) {
         // 分组列表可能布局屏外日期的首张卡。跳到今天时不要请求整段历史的媒体详情。
         final y = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
         if (!y.isFinite ||
@@ -171,17 +164,12 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
     Color foreground,
     Color secondary,
   ) {
-    final small = widget.compact || widget.grid;
     final summary = item.subscription.kind == CalendarMediaKind.movie
         ? '电影'
         : item.episodeLabel;
     final subtitle = TextStyle(
       color: secondary,
-      fontSize: widget.grid
-          ? 13
-          : small
-          ? 14
-          : 16,
+      fontSize: widget.grid ? 13 : 16,
       height: 1.18,
     );
     final text = Column(
@@ -193,11 +181,7 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: foreground,
-            fontSize: widget.grid
-                ? 15
-                : small
-                ? 17
-                : 20,
+            fontSize: widget.grid ? 15 : 20,
             height: 1.16,
             fontWeight: FontWeight.w600,
           ),
@@ -260,7 +244,7 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
     }
     return Row(
       children: [
-        SizedBox(width: widget.compact ? 54 : 80, child: cover),
+        SizedBox(width: 80, child: cover),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),

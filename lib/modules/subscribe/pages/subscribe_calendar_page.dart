@@ -24,14 +24,50 @@ enum _CalendarView {
 enum _CalendarFilter { all, series, movie, month, quarter, unlimited }
 
 class SubscribeCalendarPage extends StatefulWidget {
-  const SubscribeCalendarPage({super.key});
+  const SubscribeCalendarPage({super.key})
+    : isTab = false,
+      calendarController = null,
+      scrollController = null,
+      subscriptionActions = null,
+      overflowAction = null,
+      onRefresh = null,
+      bottomInset = 24;
+
+  const SubscribeCalendarPage.tab({
+    super.key,
+    this.calendarController,
+    this.scrollController,
+    this.subscriptionActions,
+    this.overflowAction,
+    this.onRefresh,
+    this.bottomInset = 100,
+  }) : isTab = true;
+
+  final bool isTab;
+  final SubscribeCalendarController? calendarController;
+  final ScrollController? scrollController;
+  final Widget? subscriptionActions;
+  final Widget? overflowAction;
+  final Future<void> Function()? onRefresh;
+  final double bottomInset;
+
+  static void returnToToday(ScrollController scrollController) {
+    if (scrollController.positions.length != 1) return;
+    final state = scrollController.position.context.storageContext
+        .findAncestorStateOfType<_SubscribeCalendarPageState>();
+    if (state != null && state.widget.isTab) state._scrollToToday();
+  }
+
   @override
   State<SubscribeCalendarPage> createState() => _SubscribeCalendarPageState();
 }
 
 class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
-  late final controller = Get.find<SubscribeCalendarController>();
-  final _scroll = ScrollController();
+  SubscribeCalendarController get controller =>
+      widget.calendarController ?? Get.find<SubscribeCalendarController>();
+  ScrollController? _localScroll;
+  ScrollController get _scroll =>
+      widget.scrollController ?? (_localScroll ??= ScrollController());
   final _target = GlobalKey();
   _CalendarView _view = _CalendarView.list;
   CalendarMediaKind? _kind;
@@ -41,6 +77,7 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.isTab) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       controller.notifyWidgetOpened();
@@ -50,7 +87,7 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _localScroll?.dispose();
     super.dispose();
   }
 
@@ -148,6 +185,21 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
   @override
   Widget build(BuildContext context) {
     final background = calendarBackground(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final width = MediaQuery.sizeOf(context).width;
+    // 给日期、筛选、视图和更多各保留一个标准点按目标，再核算两个订阅计数的空间。
+    final controlsWidth =
+        20 +
+        scaler.scale(18) * 2 +
+        10 +
+        3 * 48 +
+        10 +
+        18 +
+        (widget.overflowAction == null ? 0 : 48) +
+        72 +
+        5 * scaler.scale(13);
+    final countsBelow =
+        widget.subscriptionActions != null && width < controlsWidth;
     final buttonShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(16),
     );
@@ -156,10 +208,13 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
       appBar: AppBar(
         title: const Text(
           '日历',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
         ),
         centerTitle: false,
-        titleSpacing: Navigator.of(context).canPop() ? 0 : 20,
+        automaticallyImplyLeading: !widget.isTab,
+        titleSpacing: !widget.isTab && Navigator.of(context).canPop() ? 0 : 20,
         toolbarHeight: 56,
         backgroundColor: background,
         elevation: 0,
@@ -216,8 +271,28 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
               ],
             ),
           ]),
+          if (!countsBelow && widget.subscriptionActions != null) ...[
+            const SizedBox(width: 6),
+            widget.subscriptionActions!,
+          ],
+          if (widget.overflowAction != null) widget.overflowAction!,
           const SizedBox(width: 18),
         ],
+        bottom: countsBelow
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(44),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 18),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: SizedBox(
+                      height: 44,
+                      child: widget.subscriptionActions,
+                    ),
+                  ),
+                ),
+              )
+            : null,
       ),
       body: SafeArea(
         top: false,
@@ -236,6 +311,9 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
           );
           final loading = controller.isLoading.value;
           final error = controller.errorText.value;
+          final waitingForSubscriptions =
+              widget.isTab && !controller.hasLoaded.value && error == null;
+          final refresh = widget.onRefresh ?? controller.load;
           return LayoutBuilder(
             builder: (context, constraints) {
               final width = math.min(940.0, constraints.maxWidth);
@@ -266,13 +344,13 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
                         const LinearProgressIndicator(minHeight: 2),
                       if (error != null)
                         TextButton.icon(
-                          onPressed: controller.load,
+                          onPressed: refresh,
                           icon: const Icon(CupertinoIcons.refresh, size: 16),
                           label: Text(error),
                         ),
                       Expanded(
                         child: RefreshIndicator(
-                          onRefresh: controller.load,
+                          onRefresh: refresh,
                           child: CustomScrollView(
                             controller: _scroll,
                             physics: const AlwaysScrollableScrollPhysics(),
@@ -336,15 +414,15 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
                                 SliverFillRemaining(
                                   hasScrollBody: false,
                                   child: Center(
-                                    child: loading
+                                    child: loading || waitingForSubscriptions
                                         ? const CupertinoActivityIndicator()
                                         : error == null
                                         ? const Text('当前范围内没有上映安排')
                                         : null,
                                   ),
                                 ),
-                              const SliverToBoxAdapter(
-                                child: SizedBox(height: 24),
+                              SliverToBoxAdapter(
+                                child: SizedBox(height: widget.bottomInset),
                               ),
                             ],
                           ),

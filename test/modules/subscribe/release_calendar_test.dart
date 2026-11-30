@@ -12,7 +12,6 @@ import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_calend
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_calendar_models.dart';
 import 'package:moviepilot_mobile/modules/subscribe/pages/subscribe_calendar_page.dart';
 import 'package:moviepilot_mobile/modules/subscribe/widgets/release_calendar_card.dart';
-import 'package:moviepilot_mobile/modules/subscribe/widgets/release_calendar_preview.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/services/server_api_version_service.dart';
@@ -224,7 +223,8 @@ void main() {
 
   Future<void> mount(
     WidgetTester tester, {
-    bool preview = false,
+    bool tab = false,
+    ScrollController? scrollController,
     bool dark = false,
     double width = 440,
     int historyDays = 0,
@@ -281,8 +281,23 @@ void main() {
     await tester.pumpWidget(
       GetMaterialApp(
         theme: dark ? ThemeData.dark() : ThemeData.light(),
-        home: preview
-            ? const Scaffold(body: ReleaseCalendarPreview())
+        home: tab
+            ? SubscribeCalendarPage.tab(
+                calendarController: calendar,
+                scrollController: scrollController,
+                subscriptionActions: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(onPressed: () {}, child: const Text('18')),
+                    TextButton(onPressed: () {}, child: const Text('61')),
+                  ],
+                ),
+                overflowAction: IconButton(
+                  onPressed: () {},
+                  tooltip: '其他功能',
+                  icon: const Icon(Icons.more_horiz),
+                ),
+              )
             : const SubscribeCalendarPage(),
         getPages: [
           GetPage(
@@ -299,19 +314,29 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('截图中的日期字号和卡片比例、同日多集与预览详情使用同一媒体标识', (tester) async {
-    await mount(tester, preview: true);
-    expect(find.byType(ReleaseCalendarCard), findsOneWidget);
+  testWidgets('主标签首屏直接显示完整日历、订阅计数与更多操作，卡身和多集底带直达详情', (tester) async {
+    await mount(tester, tab: true);
+    expect(find.text('上映日历'), findsNothing);
+    expect(find.byType(BackButton), findsNothing);
+    expect(find.byType(ReleaseCalendarCard), findsWidgets);
+    expect(
+      tester.getCenter(find.text('18')).dy,
+      closeTo(tester.getCenter(find.byTooltip('今天')).dy, 2),
+    );
+    expect(find.byTooltip('其他功能'), findsOneWidget);
     expect(find.text('星期一, 2026年11月30日'), findsOneWidget);
-    expect(find.text('S1E2 · 第 2 集'), findsOneWidget);
-    expect(find.text('在 ABC 上'), findsOneWidget);
+    expect(find.text('S1E2 · 第 2 集'), findsWidgets);
+    expect(find.text('在 ABC 上'), findsWidgets);
     expect(find.textContaining('00:00'), findsNothing);
     await tester.tap(find.text('+1 集'));
     await tester.pumpAndSettle();
     expect(find.text('详情 tmdb:1'), findsOneWidget);
     Get.back();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('上映日历'));
+    await tester.tap(find.text('订阅 1').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.text('详情 tmdb:1'), findsOneWidget);
+    Get.back();
     await tester.pumpAndSettle();
     expect(find.text('日历'), findsOneWidget);
     final firstPoster = find.descendant(
@@ -324,7 +349,11 @@ void main() {
   });
 
   testWidgets('筛选区间、电影筛选、列表和三列/五列网格在窄屏深色可切换', (tester) async {
-    await mount(tester, dark: true, width: 390);
+    await mount(tester, tab: true, dark: true, width: 390);
+    expect(
+      tester.getTopLeft(find.text('61')).dy,
+      greaterThan(tester.getBottomRight(find.byTooltip('今天')).dy),
+    );
     expect(find.text('星期一, 2027年2月1日'), findsNothing);
     await tester.tap(find.byTooltip('筛选'));
     await tester.pumpAndSettle();
@@ -357,7 +386,15 @@ void main() {
   });
 
   testWidgets('超过一百条旧排期时首次打开和点击今天均定位到今天，历史可回看且日期吸顶', (tester) async {
-    await mount(tester, historyDays: 24, distinctHistory: true);
+    final external = ScrollController();
+    addTearDown(external.dispose);
+    await mount(
+      tester,
+      tab: true,
+      scrollController: external,
+      historyDays: 24,
+      distinctHistory: true,
+    );
     final heading = find.text('星期一, 2026年11月30日');
     final position = tester
         .state<ScrollableState>(find.byType(Scrollable).first)
@@ -387,13 +424,58 @@ void main() {
       tester.getTopLeft(find.text('星期五, 2026年11月6日')).dy,
       inInclusiveRange(56, 110),
     );
-    await tester.tap(find.byTooltip('今天'));
+    SubscribeCalendarPage.returnToToday(external);
     await tester.pumpAndSettle();
     final after = tester.getTopLeft(heading).dy;
     expect(after, closeTo(initial, 1));
     position.jumpTo(position.pixels + 65);
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(heading).dy, closeTo(after, 1));
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomRight(find.byType(ReleaseCalendarCard).last).dy,
+      lessThanOrEqualTo(541),
+    );
+    await tester.tap(find.byTooltip('今天'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(heading).dy, closeTo(initial, 1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('主标签等待现成的订阅数据，并把错误重试交给同一来源；深链自行加载', (tester) async {
+    var retries = 0;
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: SubscribeCalendarPage.tab(
+          calendarController: calendar,
+          onRefresh: () async {
+            retries++;
+            await calendar.loadFromSubscriptions([]);
+          },
+        ),
+        getPages: [
+          GetPage(
+            name: '/subscribe-calendar',
+            page: () => const SubscribeCalendarPage(),
+          ),
+        ],
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(api.requests, isEmpty);
+    calendar.subscriptionLoadFailed();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('订阅列表加载失败，请重试'));
+    await tester.pumpAndSettle();
+    expect(retries, 1);
+    expect(api.requests, isEmpty);
+    expect(find.text('当前范围内没有上映安排'), findsOneWidget);
+    calendar.reset();
+    api.data['/api/v1/subscribe/'] = [];
+    Get.toNamed('/subscribe-calendar');
+    await tester.pumpAndSettle();
+    expect(find.byType(BackButton), findsOneWidget);
+    expect(api.requests.map((r) => r.path), ['/api/v1/subscribe/']);
   });
 }

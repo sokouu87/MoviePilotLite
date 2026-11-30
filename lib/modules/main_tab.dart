@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 enum MainTab {
-  dashboard(0, '仪表盘', Icons.home_outlined, Icons.home_rounded, 'house.fill'),
   discover(
     2,
     '探索',
@@ -9,14 +8,15 @@ enum MainTab {
     Icons.explore_rounded,
     'safari.fill',
   ),
-  recommend(1, '推荐', Icons.movie_outlined, Icons.movie_rounded, 'film.fill'),
-  more(
+  calendar(
     3,
-    '更多',
-    Icons.grid_view_outlined,
-    Icons.grid_view_rounded,
-    'square.grid.2x2.fill',
+    '日历',
+    Icons.calendar_today_outlined,
+    Icons.calendar_today_rounded,
+    'calendar',
   ),
+  dashboard(0, '仪表盘', Icons.home_outlined, Icons.home_rounded, 'house.fill'),
+  recommend(1, '推荐', Icons.movie_outlined, Icons.movie_rounded, 'film.fill'),
   search(
     4,
     '搜索',
@@ -45,4 +45,10 @@ enum MainTab {
       : values.firstWhere(
           (tab) => tab.preferenceId == id.clamp(0, values.length - 1),
         );
+
+  // 老路由的 initialIndex 对应上一版的显示顺序，和持久编号是两个不同的接口。
+  static MainTab fromLegacyIndex(int index) {
+    const previousOrder = [dashboard, discover, recommend, calendar, search];
+    return previousOrder[index.clamp(0, previousOrder.length - 1)];
+  }
 }

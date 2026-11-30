@@ -273,20 +273,15 @@ class _RecommendPageState extends State<RecommendPage>
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth - 4;
-        double labelWidth(String label) => math.max(
-          ios ? 44.0 : kMinInteractiveDimension,
-          label.length * fontSize + 12,
-        );
-        final compact =
-            _tabs.fold(0.0, (sum, t) => sum + labelWidth(t.label)) > width;
-        final labels = [
-          for (final tab in _tabs) compact ? _compactTabLabel(tab) : tab.label,
-        ];
-        final widths = labels.map(labelWidth).toList();
-        final spare = math.max(
-          0.0,
-          (width - widths.fold(0.0, (a, b) => a + b)) / _tabs.length,
+        final longestLabel = _tabs
+            .map((tab) => tab.label.length)
+            .reduce(math.max);
+        final tabWidth = math.max(
+          (constraints.maxWidth - 4) / _tabs.length,
+          math.max(
+            ios ? 44.0 : kMinInteractiveDimension,
+            longestLabel * fontSize + 12,
+          ),
         );
         return Stack(
           alignment: Alignment.center,
@@ -346,10 +341,9 @@ class _RecommendPageState extends State<RecommendPage>
                     Tab(
                       height: hitHeight,
                       child: SizedBox(
-                        width: widths[tab.index] + spare,
+                        width: tabWidth,
                         child: Text(
-                          labels[tab.index],
-                          semanticsLabel: tab.label,
+                          tab.label,
                           textAlign: TextAlign.center,
                           maxLines: 1,
                         ),
@@ -363,12 +357,6 @@ class _RecommendPageState extends State<RecommendPage>
       },
     );
   }
-
-  String _compactTabLabel(RecommendFeedTab tab) => switch (tab) {
-    RecommendFeedTab.animation => '豆瓣动漫',
-    RecommendFeedTab.domestic => '国产剧榜',
-    _ => tab.label,
-  };
 
   Widget _buildWall(
     BuildContext context,

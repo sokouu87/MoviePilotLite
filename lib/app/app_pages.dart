@@ -157,17 +157,7 @@ List<GetMiddleware> permissionGuards([String? permissionRoute]) => [
 
 /// 全量路由表。仅描述页面与绑定;横切逻辑(权限守卫)经 permissionGuards 挂载。
 List<GetPage> buildAppPages() => [
-  GetPage(
-    name: '/main',
-    page: () {
-      final args = Get.arguments;
-      int? initialIndex;
-      if (args is Map && args['initialIndex'] is int) {
-        initialIndex = args['initialIndex'] as int;
-      }
-      return Index(initialIndex: initialIndex);
-    },
-  ),
+  GetPage(name: '/main', page: () => const Index()),
   GetPage(name: '/login', page: () => const LoginPage()),
   GetPage(name: '/player', page: () => const PlayerPage()),
   GetPage(

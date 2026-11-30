@@ -26,16 +26,16 @@ enum RecommendFeedTab {
     RecommendFeedSource.tmdbMovies,
     RecommendFeedSource.tmdbSeries,
   ]),
-  movies('热门电影', [
+  movies('电影', [
     RecommendFeedSource.doubanMovies,
     RecommendFeedSource.tmdbMovies,
   ]),
-  series('热门电视剧', [
+  series('电视剧', [
     RecommendFeedSource.doubanGlobal,
     RecommendFeedSource.tmdbSeries,
   ]),
-  animation('豆瓣热门动漫', [RecommendFeedSource.doubanAnimation]),
-  domestic('国产剧集榜', [RecommendFeedSource.doubanDomestic]);
+  animation('动漫', [RecommendFeedSource.doubanAnimation]),
+  domestic('国产', [RecommendFeedSource.doubanDomestic]);
 
   const RecommendFeedTab(this.label, this.sources);
 

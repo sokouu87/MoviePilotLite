@@ -6,6 +6,12 @@ enum CalendarMediaKind {
 
   const CalendarMediaKind(this.label);
   final String label;
+  static CalendarMediaKind? fromType(Object? raw) =>
+      switch (raw?.toString().trim().toLowerCase()) {
+        '电影' || 'movie' => movie,
+        '电视剧' || '剧集' || 'tv' || 'tvshow' => series,
+        _ => null,
+      };
 }
 
 typedef CalendarSubscription = ({
@@ -21,12 +27,7 @@ typedef CalendarSubscription = ({
 
 CalendarSubscription? calendarSubscription(Map<String, dynamic> raw) {
   final row = normalizeSubscribeJson(raw);
-  final type = row['type']?.toString().trim().toLowerCase();
-  final kind = switch (type) {
-    '电影' || 'movie' => CalendarMediaKind.movie,
-    '电视剧' || '剧集' || 'tv' || 'tvshow' => CalendarMediaKind.series,
-    _ => null,
-  };
+  final kind = CalendarMediaKind.fromType(row['type']);
   if (kind == null) return null;
   final tmdbId = int.tryParse('${row['tmdbid']}');
   final identity =

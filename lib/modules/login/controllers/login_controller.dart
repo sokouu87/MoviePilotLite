@@ -199,10 +199,10 @@ class LoginController extends GetxController {
 
     isAutoLogin.value = true;
     try {
-      final lastIndex = await _loadLastTabIndex();
+      final lastTab = await _loadLastTab();
       // 推荐可以直接从这个账号的本地榜单恢复；其他页面仍沿用连接失败重试。
       final canShowCachedWall =
-          lastIndex == MainTab.recommend.index &&
+          lastTab == MainTab.recommend &&
           Get.find<AppService>().profileCanDiscover(latestProfile) &&
           await RecommendFeedCache.hasUsableFirstPage(
             server: latestProfile.server,
@@ -222,8 +222,8 @@ class LoginController extends GetxController {
       _talker.info('已恢复本地登录态');
 
       _stopWallpaperTimer();
-      if (lastIndex != null) {
-        Get.offAllNamed('/main', arguments: {'initialIndex': lastIndex});
+      if (lastTab != null) {
+        Get.offAllNamed('/main', arguments: {'initialTab': lastTab});
       } else {
         Get.offAllNamed('/main');
       }
@@ -359,10 +359,10 @@ class LoginController extends GetxController {
         snackPosition: SnackPosition.TOP,
       );
       // 跳转到 Dashboard
-      final lastIndex = await _loadLastTabIndex();
+      final lastTab = await _loadLastTab();
       _stopWallpaperTimer();
-      if (lastIndex != null) {
-        Get.offAllNamed('/main', arguments: {'initialIndex': lastIndex});
+      if (lastTab != null) {
+        Get.offAllNamed('/main', arguments: {'initialTab': lastTab});
       } else {
         Get.offAllNamed('/main');
       }
@@ -443,10 +443,10 @@ class LoginController extends GetxController {
     return normalized;
   }
 
-  Future<int?> _loadLastTabIndex() async {
+  Future<MainTab?> _loadLastTab() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return MainTab.fromPreference(prefs.getInt(kIndexLastTabKey))?.index;
+      return MainTab.fromPreference(prefs.getInt(kIndexLastTabKey));
     } catch (_) {
       return null;
     }

@@ -45,6 +45,8 @@ class NativeTabBarPlatformView: NSObject, FlutterPlatformView {
 struct TabBarConfig: Equatable {
 	var labels: [String] = []
 	var symbols: [String] = []
+	var calendarDays: [Int] = []
+	var showLabels = true
 	var actionButtonSymbol: String = ""  // Default to empty
 	var tintColor: UIColor = .systemBlue
 	var selectedIndex: Int = 0
@@ -54,6 +56,8 @@ struct TabBarConfig: Equatable {
 		guard let dict = dict else { return }
 		if let l = dict["labels"] as? [String] { self.labels = l }
 		if let s = dict["symbols"] as? [String] { self.symbols = s }
+		if let days = dict["calendarDays"] as? [Int] { self.calendarDays = days }
+		if let showLabels = dict["showLabels"] as? Bool { self.showLabels = showLabels }
 
 		if let action = dict["actionButtonSymbol"] as? String {
 			self.actionButtonSymbol = action
@@ -72,7 +76,12 @@ struct TabBarConfig: Equatable {
 
 	func structuralChange(from other: TabBarConfig) -> Bool {
 		return labels.count != other.labels.count || symbols.count != other.symbols.count
-			|| (actionButtonSymbol.isEmpty != other.actionButtonSymbol.isEmpty)
+			|| showLabels != other.showLabels || (actionButtonSymbol.isEmpty != other.actionButtonSymbol.isEmpty)
+	}
+
+	func calendarDay(at index: Int) -> Int? {
+		guard calendarDays.indices.contains(index), (1...31).contains(calendarDays[index]) else { return nil }
+		return calendarDays[index]
 	}
 
 	private static func uiColorFromARGB(_ argb: Int) -> UIColor {
@@ -172,6 +181,13 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 				// A. Update Colors
 				updateSelectionAndColors()
 
+				for vc in viewControllers ?? [] where vc.tabBarItem.tag != 99 {
+					let i = vc.tabBarItem.tag
+					if oldConfig.calendarDay(at: i) != newConfig.calendarDay(at: i) {
+						updateIcon(vc.tabBarItem)
+					}
+				}
+
 				// B. Update Symbol In-Place (Fixes Jank)
 				if oldConfig.actionButtonSymbol != newConfig.actionButtonSymbol {
 					updateActionSymbolInPlace()
@@ -203,14 +219,15 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 			let dummyVC = UIViewController()
 			dummyVC.view.backgroundColor = .clear
 
-			let symbolName = i < config.symbols.count ? config.symbols[i] : "questionmark"
 			let label = i < config.labels.count ? config.labels[i] : ""
 
 			dummyVC.tabBarItem = UITabBarItem(
-				title: label,
-				image: resolveSymbol(symbolName),
+				title: config.showLabels ? label : nil,
+				image: nil,
 				tag: i
 			)
+			dummyVC.tabBarItem.accessibilityLabel = label
+			updateIcon(dummyVC.tabBarItem)
 			controllers.append(dummyVC)
 		}
 
@@ -252,6 +269,48 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		}
 	}
     
+	private func updateIcon(_ item: UITabBarItem) {
+		let i = item.tag
+		if let day = config.calendarDay(at: i) {
+			let image = Self.calendarImage(day: day)
+			item.image = image
+			item.selectedImage = image
+			item.accessibilityValue = String(day)
+		} else {
+			let symbol = config.symbols.indices.contains(i) ? config.symbols[i] : "questionmark"
+			item.image = resolveSymbol(symbol)
+			item.selectedImage = nil
+			item.accessibilityValue = nil
+		}
+	}
+
+	private static func calendarImage(day: Int) -> UIImage {
+		let size = CGSize(width: 25, height: 25)
+		return UIGraphicsImageRenderer(size: size).image { _ in
+			UIColor.black.setStroke()
+			let frame = UIBezierPath(roundedRect: CGRect(x: 1.5, y: 3.5, width: 22, height: 19.5), cornerRadius: 3)
+			frame.lineWidth = 1.8
+			frame.stroke()
+			let lines = UIBezierPath()
+			lines.move(to: CGPoint(x: 2, y: 8))
+			lines.addLine(to: CGPoint(x: 23, y: 8))
+			for x in [CGFloat(7), 18] {
+				lines.move(to: CGPoint(x: x, y: 1.5))
+				lines.addLine(to: CGPoint(x: x, y: 4.5))
+			}
+			lines.lineCapStyle = .round
+			lines.lineWidth = 1.8
+			lines.stroke()
+			let text = String(day) as NSString
+			let attributes: [NSAttributedString.Key: Any] = [
+				.font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
+				.foregroundColor: UIColor.black,
+			]
+			let bounds = text.size(withAttributes: attributes)
+			text.draw(at: CGPoint(x: (size.width - bounds.width) / 2, y: 15.5 - bounds.height / 2), withAttributes: attributes)
+		}.withRenderingMode(.alwaysTemplate)
+	}
+
     private func resolveSymbol(_ name: String) -> UIImage? {
         return UIImage(systemName: name) ?? UIImage(named: name)
     }
