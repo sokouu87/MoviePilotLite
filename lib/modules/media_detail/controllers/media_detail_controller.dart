@@ -76,6 +76,26 @@ class MediaDetailController extends GetxController {
   String? _relatedKey;
   String? _doubanKey;
   String? _doubanId;
+  final _matchedStillsId = RxnString();
+  MediaDetail? _matchedStillsDetail;
+  String get stillsScope => _appService.agentCacheScopeKey.value;
+
+  String stillsKind(MediaDetail detail) =>
+      _mediaTypeName(detail) == '电视剧' ? 'tv' : 'movie';
+
+  String? stillsSubject(MediaDetail detail) {
+    if ((detail.douban_id ?? 0) > 0) return detail.douban_id.toString();
+    final route = MediaIdentity.parse(_normalizePath(args.path));
+    if (route?.source == 'douban') return route!.id;
+    if (normalizeMediaSource(detail.media_source ?? detail.source) ==
+            'douban' &&
+        detail.media_id != null) {
+      return detail.media_id;
+    }
+    final id = _matchedStillsId.value;
+    return _matchedStillsDetail == detail ? id : null;
+  }
+
   String _doubanTypeName = '电影';
 
   late final MediaDetailArgs _args;
@@ -347,9 +367,20 @@ class MediaDetailController extends GetxController {
     final directId = (detail.douban_id ?? 0) > 0
         ? detail.douban_id.toString()
         : null;
-    final doubanId =
-        directId ?? await _resolveDoubanIdByTitle(detail, typeName);
-    if (isClosed) return;
+    final match = directId == null
+        ? await _resolveDoubanIdByTitle(detail, typeName)
+        : null;
+    if (isClosed || detail != mediaDetail.value) return;
+    final doubanId = directId ?? match?.comments;
+    _matchedStillsDetail = detail;
+    final hasLaterSeason = [
+      detail.number_of_seasons,
+      detail.season,
+      int.tryParse(args.session ?? ''),
+      ...?detail.season_info?.map((s) => s.season_number),
+      ...?detail.seasons?.map((s) => s.season),
+    ].whereType<int>().any((season) => season > 1);
+    _matchedStillsId.value = hasLaterSeason ? null : match?.stills;
     if (doubanId == null || doubanId.isEmpty) {
       _clearDoubanState();
       return;
@@ -377,7 +408,7 @@ class MediaDetailController extends GetxController {
     }
   }
 
-  Future<String?> _resolveDoubanIdByTitle(
+  Future<({String? comments, String? stills})?> _resolveDoubanIdByTitle(
     MediaDetail detail,
     String typeName,
   ) async {
@@ -395,7 +426,7 @@ class MediaDetailController extends GetxController {
         typeName: typeName,
       );
       if (isClosed) return null;
-      if (id != null && id.isNotEmpty) return id;
+      if (id?.comments != null) return id;
     }
     return null;
   }

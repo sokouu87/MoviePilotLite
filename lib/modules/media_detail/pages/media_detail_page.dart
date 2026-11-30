@@ -13,6 +13,8 @@ import 'package:moviepilot_mobile/modules/media_detail/pages/media_season_detail
 import 'package:moviepilot_mobile/modules/media_detail/pages/douban_review_list_page.dart';
 import 'package:moviepilot_mobile/modules/media_detail/pages/douban_comment_list_page.dart';
 import 'package:moviepilot_mobile/modules/media_detail/services/danmaku_display_settings_service.dart';
+import 'package:moviepilot_mobile/modules/media_detail/services/douban_stills_service.dart';
+import 'package:moviepilot_mobile/modules/media_detail/widgets/douban_stills_section.dart';
 import 'package:moviepilot_mobile/modules/media_detail/widgets/media_detail_season_card.dart';
 import 'package:moviepilot_mobile/modules/media_detail/widgets/media_danmaku_overlay.dart';
 import 'package:moviepilot_mobile/modules/search/pages/search_mid_sheet.dart';
@@ -690,6 +692,9 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     final similarSupported = controller.similarSupported.value;
     final recommendSupported = controller.recommendSupported.value;
 
+    final subject = controller.stillsSubject(detail);
+    final scope = controller.stillsScope;
+    final kind = controller.stillsKind(detail);
     return _buildContentFrame(
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -702,6 +707,22 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
             const SizedBox(height: 16),
           ],
           _buildOverView(context, detail),
+          if (controller.mediaDetail.value != null &&
+              validStillsSubject(subject) &&
+              scope.isNotEmpty)
+            DoubanStillsSection(
+              key: ValueKey('$scope|$kind|$subject'),
+              subject: subject!,
+              imageScope: '$scope|$kind|$subject',
+              heading: _buildSectionTitle('剧照'),
+              load: (start, refresh) => loadDoubanStills(
+                scope: scope,
+                subject: subject,
+                kind: kind,
+                start: start,
+                refresh: refresh,
+              ),
+            ),
           if ((detail.collection_id ?? 0) > 0) ...[
             const SizedBox(height: 16),
             _buildGlassPanel(

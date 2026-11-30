@@ -221,7 +221,7 @@ class MediaDetailService extends GetxService {
   ///
   /// 详情来自 TMDB 等来源时通常没有 douban_id，用官方搜索接口按标题补一次
   /// 严格匹配，命中后才请求豆瓣评论。
-  Future<String?> resolveDoubanId({
+  Future<({String? comments, String? stills})?> resolveDoubanId({
     required String title,
     String? year,
     String? typeName,
@@ -242,11 +242,19 @@ class MediaDetailService extends GetxService {
       final status = response.statusCode ?? 0;
       if (status < 200 || status >= 300) return null;
       final items = _extractMediaList(response.data);
-      return pickDoubanIdFromSearchResults(
-        items: items,
-        title: term,
-        year: year,
-        typeName: typeName,
+      return (
+        comments: pickDoubanIdFromSearchResults(
+          items: items,
+          title: term,
+          year: year,
+          typeName: typeName,
+        ),
+        stills: pickStillsSubject(
+          items: items,
+          title: term,
+          year: year,
+          typeName: typeName,
+        ),
       );
     } catch (e) {
       _log.handle(e, message: '解析豆瓣 ID 失败');

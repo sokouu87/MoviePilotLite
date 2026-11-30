@@ -31,6 +31,31 @@ String? pickDoubanIdFromSearchResults({
   return targetYear == null ? titleOnlyMatch : null;
 }
 
+/// 剧照只采用同类型、同年且唯一的条目。
+String? pickStillsSubject({
+  required List<dynamic> items,
+  required String title,
+  String? year,
+  String? typeName,
+}) {
+  final name = _normalizeTitle(title);
+  final expectedYear = _normalizeYear(year);
+  final kind = _normalizeType(typeName);
+  if (name.isEmpty || expectedYear == null || kind == null) return null;
+  final matches = <String>{};
+  for (final raw in items.whereType<Map>()) {
+    final item = Map<String, dynamic>.from(raw);
+    final id = doubanIdFromSearchItem(item);
+    if (id != null &&
+        _normalizeType(_asString(item['type'] ?? item['type_name'])) == kind &&
+        _itemYear(item) == expectedYear &&
+        _titleMatches(item, name)) {
+      matches.add(id);
+    }
+  }
+  return matches.length == 1 ? matches.single : null;
+}
+
 /// 读取搜索结果中的豆瓣 ID：优先 douban_id，其次豆瓣来源的 media_id。
 String? doubanIdFromSearchItem(Map<String, dynamic> item) {
   final direct = _asString(item['douban_id']);
