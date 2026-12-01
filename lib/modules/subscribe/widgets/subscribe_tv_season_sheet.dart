@@ -5,8 +5,10 @@ import 'package:moviepilot_mobile/modules/media_detail/controllers/media_detail_
 import 'package:moviepilot_mobile/modules/media_detail/models/media_detail_model.dart';
 import 'package:moviepilot_mobile/modules/media_detail/models/media_notexists.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/utils/image_util.dart';
+import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/widgets/app_loading.dart';
 import 'package:moviepilot_mobile/widgets/cached_image.dart';
 
@@ -86,6 +88,8 @@ class _SubscribeTvSeasonSheetState extends State<SubscribeTvSeasonSheet> {
             widget.mediaKey,
             season: season.season_number,
             title: widget.title,
+            mtype: '电视剧',
+            year: widget.year,
           );
           return (season.season_number!, item);
         }),
@@ -137,6 +141,8 @@ class _SubscribeTvSeasonSheetState extends State<SubscribeTvSeasonSheet> {
     final tmdbId = widget.tmdbId ?? item['tmdb_id']?.toString() ?? '';
     final year = widget.year ?? item['year']?.toString() ?? '';
     final mediaId = item['media_id']?.toString() ?? '';
+    final app = Get.find<AppService>();
+    final revision = app.recommendSessionRevision.value;
 
     try {
       if (subscribe) {
@@ -178,6 +184,17 @@ class _SubscribeTvSeasonSheetState extends State<SubscribeTvSeasonSheet> {
         if (!mounted) return;
         setState(() => _subscribedItems.remove(seasonNumber));
         Get.snackbar('取消订阅成功', '已取消第 $seasonNumber 季');
+      }
+      if (app.recommendSessionRevision.value == revision) {
+        _subscribeService.refreshChangedSubscription(
+          subscribeLookup(
+            widget.mediaKey,
+            title: name,
+            year: year,
+            mtype: '电视剧',
+            season: seasonNumber,
+          ),
+        );
       }
     } catch (e) {
       Get.snackbar('操作失败', '第 $seasonNumber 季更新失败，请稍后重试');

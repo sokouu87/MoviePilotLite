@@ -20,7 +20,7 @@ class PosterStatusTitle extends StatelessWidget {
       if (!app.hasRecommendSession) return title;
       final query = mediaLibraryQuery(item, preferTitleYear: true);
       return _SessionTitle(
-        key: ValueKey((revision, query, item.subscribeKey)),
+        key: ValueKey((revision, query, item.subscription)),
         item: item,
         query: query,
         revision: revision,
@@ -61,13 +61,7 @@ class _SessionTitleState extends State<_SessionTitle> {
     final revision = widget.revision;
     final query = widget.query;
     final item = widget.item;
-    if (item.mediaKey.isNotEmpty) {
-      _service.prefetchSubscribeStatus(
-        item.mediaKey,
-        season: item.season,
-        title: item.title,
-      );
-    }
+    _service.prefetchSubscribeStatus(item.subscription);
     // 缺少年份或类型时，同名作品不能可靠区分。
     if (query.title.isNotEmpty &&
         query.year.isNotEmpty &&
@@ -100,7 +94,7 @@ class _SessionTitleState extends State<_SessionTitle> {
           Obx(
             () =>
                 _service
-                        .subscribeStatusRx(widget.item.subscribeKey)
+                        .subscribeStatusRx(widget.item.subscription)
                         .value
                         ?.id ==
                     null

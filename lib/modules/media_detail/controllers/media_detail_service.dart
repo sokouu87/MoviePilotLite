@@ -6,6 +6,7 @@ import 'package:moviepilot_mobile/modules/media_detail/models/media_notexists.da
 import 'package:moviepilot_mobile/modules/media_detail/models/season_episode_detail.dart';
 import 'package:moviepilot_mobile/modules/media_detail/utils/douban_id_resolver.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/server_api_version_service.dart';
@@ -117,25 +118,21 @@ class MediaDetailService extends GetxService {
     }
   }
 
-  /// GET /api/v1/subscribe/media/{mediaKey}?season=&title= 获取媒体/季的订阅状态
-  /// 参考 media detail：mediaKey 与详情 path 一致，如 tmdb:1434
-  /// 返回订阅 item 的 json 结构，未订阅时可能 404 或空
   Future<SubscribeItem?> getSubscribeMediaStatus(
     String mediaKey, {
     int? season,
     String? title,
-  }) async {
-    try {
-      return _subscribeService.fetchAndSaveSubscribeStatus(
-        mediaKey,
-        season: season,
-        title: title,
-      );
-    } catch (e) {
-      _log.handle(e, message: '获取订阅状态失败');
-      return null;
-    }
-  }
+    required String mtype,
+    String? year,
+  }) => _subscribeService.fetchAndSaveSubscribeStatus(
+    subscribeLookup(
+      mediaKey,
+      season: season,
+      title: title,
+      mtype: mtype,
+      year: year,
+    ),
+  );
 
   /// GET /api/v1/douban/interests/{doubanid}/{type_name}
   ///

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:collection';
 import 'package:moviepilot_mobile/services/media_library_status.dart';
 
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_files_models.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_submit_resp.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
@@ -16,9 +18,10 @@ import 'package:moviepilot_mobile/utils/toast_util.dart';
 class SubscribeService extends GetxService {
   /// 订阅状态按 key 各自独立响应，卡片只监听自己的那一个，
   /// 避免一条状态写入牵动整个列表重建。
-  final Map<String, Rxn<SubscribeItem>> _statusRxByKey = {};
-  final Map<String, DateTime> _statusResolvedAt = {};
-  final Set<String> _prefetchInflightKeys = {};
+  final Map<SubscribeLookup, Rxn<SubscribeItem>> _statusRxByKey = {};
+  final Map<SubscribeLookup, DateTime> _statusResolvedAt = {};
+  final Map<SubscribeLookup, Object> _latestReads = {};
+  final Set<SubscribeLookup> _prefetchInflightKeys = {};
   final Queue<Future<void> Function()> _prefetchQueue = Queue();
   int _prefetchActive = 0;
 
@@ -33,13 +36,6 @@ class SubscribeService extends GetxService {
   final _log = Get.find<AppLog>();
   ServerApiVersionService get _serverApiVersionService =>
       Get.find<ServerApiVersionService>();
-
-  static String subscribeKeyFor(
-    String mediaKey, {
-    int? season,
-    String? title,
-  }) =>
-      '$mediaKey${season != null ? ':$season' : ''}${title != null ? ':$title' : ''}';
 
   late final posterLibrary = PosterLibraryStatus(
     (query) => fetchMediaLibraryStatus(
@@ -56,6 +52,7 @@ class SubscribeService extends GetxService {
     if (revision != _seenRevision) {
       _statusRxByKey.clear();
       _statusResolvedAt.clear();
+      _latestReads.clear();
       _prefetchInflightKeys.clear();
       _prefetchQueue.clear();
       _seenRevision = revision;
@@ -63,21 +60,42 @@ class SubscribeService extends GetxService {
     return revision;
   }
 
-  Rxn<SubscribeItem> subscribeStatusRx(String key) {
+  Rxn<SubscribeItem> subscribeStatusRx(SubscribeLookup key) {
     _sessionRevision();
     return _statusRxByKey.putIfAbsent(key, Rxn<SubscribeItem>.new);
   }
 
-  SubscribeItem? subscribeStatusOf(String key) => subscribeStatusRx(key).value;
-
-  void setSubscribeStatus(String key, SubscribeItem? item) {
+  void setSubscribeStatus(SubscribeLookup key, SubscribeItem? item) {
     subscribeStatusRx(key).value = item;
     _statusResolvedAt[key] = DateTime.now();
   }
 
-  void clearSubscribeStatus(String key) => setSubscribeStatus(key, null);
+  /// 变更一季也可能影响整剧海报。每个来源重查自身状态。
+  void refreshChangedSubscription(SubscribeLookup changed) {
+    for (final key in _statusRxByKey.keys.toList()) {
+      if (key.mtype != changed.mtype) continue;
+      if (key.season != null &&
+          changed.season != null &&
+          key.season != changed.season) {
+        continue;
+      }
+      if (key.year.isNotEmpty &&
+          changed.year.isNotEmpty &&
+          key.year != changed.year) {
+        continue;
+      }
+      final sameTitleYear =
+          key.title.isNotEmpty &&
+          key.title == changed.title &&
+          key.year.isNotEmpty &&
+          key.year == changed.year;
+      if (key.mediaKey == changed.mediaKey || sameTitleYear) {
+        unawaited(fetchAndSaveSubscribeStatus(key));
+      }
+    }
+  }
 
-  bool _isPrefetchFresh(String key) {
+  bool _isPrefetchFresh(SubscribeLookup key) {
     final resolvedAt = _statusResolvedAt[key];
     if (resolvedAt == null) return false;
     return DateTime.now().difference(resolvedAt) < _prefetchTtl;
@@ -85,20 +103,21 @@ class SubscribeService extends GetxService {
 
   /// 列表场景的后台状态预取：已有新鲜结果或正在排队的 key 直接跳过，
   /// 其余进入限流队列串行消化。
-  void prefetchSubscribeStatus(String mediaKey, {int? season, String? title}) {
+  void prefetchSubscribeStatus(SubscribeLookup key) {
+    if (key.mediaKey.isEmpty) return;
     final revision = _sessionRevision();
-    final key = subscribeKeyFor(mediaKey, season: season, title: title);
     if (_isPrefetchFresh(key) || _prefetchInflightKeys.contains(key)) return;
     _prefetchInflightKeys.add(key);
     _prefetchQueue.add(() async {
       try {
         if (_isPrefetchFresh(key)) return;
-        final item = await _readSubscribeStatus(
-          mediaKey,
-          season: season,
-          title: title,
-        );
-        if (_sessionRevision() == revision) setSubscribeStatus(key, item);
+        final resolvedAt = _statusResolvedAt[key];
+        final item = await _readSubscribeStatus(key);
+        if (_sessionRevision() == revision &&
+            !_latestReads.containsKey(key) &&
+            resolvedAt == _statusResolvedAt[key]) {
+          setSubscribeStatus(key, item);
+        }
       } finally {
         if (_sessionRevision() == revision) _prefetchInflightKeys.remove(key);
       }
@@ -129,60 +148,43 @@ class SubscribeService extends GetxService {
   }
 
   Future<SubscribeItem?> fetchAndSaveSubscribeStatus(
-    String mediaKey, {
-    int? season,
-    String? title,
-  }) async {
+    SubscribeLookup key,
+  ) async {
     final revision = _sessionRevision();
-    final subscribeItem = await getSubscribeMediaStatus(
-      mediaKey,
-      season: season,
-      title: title,
-    );
-    if (_sessionRevision() != revision) return null;
-    setSubscribeStatus(
-      subscribeKeyFor(mediaKey, season: season, title: title),
-      subscribeItem,
-    );
-    return subscribeItem;
-  }
-
-  /// GET /api/v1/subscribe/media/{mediaKey}?season=&title= 获取媒体/季的订阅状态
-  /// 参考 media detail：mediaKey 与详情 path 一致，如 tmdb:1434
-  /// 返回订阅 item 的 json 结构，未订阅时可能 404 或空
-  Future<SubscribeItem?> getSubscribeMediaStatus(
-    String mediaKey, {
-    int? season,
-    String? title,
-  }) async {
+    final request = _latestReads[key] = Object();
     try {
-      return await _readSubscribeStatus(mediaKey, season: season, title: title);
+      final item = await _readSubscribeStatus(key);
+      if (_sessionRevision() != revision) return null;
+      if (_latestReads[key] != request) return _statusRxByKey[key]?.value;
+      setSubscribeStatus(key, item);
+      return item;
     } catch (e) {
       _log.handle(e, message: '获取订阅状态失败');
-      return null;
+      return _sessionRevision() == revision
+          ? subscribeStatusRx(key).value
+          : null;
+    } finally {
+      if (_latestReads[key] == request) _latestReads.remove(key);
     }
   }
 
-  Future<SubscribeItem?> _readSubscribeStatus(
-    String mediaKey, {
-    int? season,
-    String? title,
-  }) async {
+  Future<SubscribeItem?> _readSubscribeStatus(SubscribeLookup key) async {
     final server = _appService.baseUrl?.trim().replaceFirst(RegExp(r'/+$'), '');
     final token = _appService.loginResponse?.accessToken;
     final revision = _sessionRevision();
-    final identity = MediaIdentity.parse(mediaKey);
+    final identity = MediaIdentity.parse(key.mediaKey);
     final useV3 = identity != null && await _serverApiVersionService.isV3();
     if (_sessionRevision() != revision) return null;
     final path = useV3
         ? '/api/v1/subscribe/media/${identity.id}'
-        : '/api/v1/subscribe/media/$mediaKey';
-    final query = <String, dynamic>{};
-    if (useV3) query['media_source'] = identity.source;
-    if (season != null) query['season'] = season;
-    if (title != null && title.trim().isNotEmpty) {
-      query['title'] = title.trim();
-    }
+        : '/api/v1/subscribe/media/${key.mediaKey}';
+    final query = <String, dynamic>{
+      if (useV3) 'media_source': identity.source,
+      if (key.season != null) 'season': key.season,
+      if (key.title.isNotEmpty) 'title': key.title,
+      if (key.mtype.isNotEmpty) 'mtype': key.mtype,
+      if (key.year.isNotEmpty) 'year': key.year,
+    };
     final response = await _apiClient.get<dynamic>(
       server == null ? path : '$server$path',
       token: token,
@@ -196,6 +198,12 @@ class SubscribeService extends GetxService {
       subscribeItem = SubscribeItem.fromJson(
         normalizeSubscribeJson(Map<String, dynamic>.from(data)),
       );
+    }
+    final resultType = subscriptionMediaType(subscribeItem?.type);
+    if (key.mtype.isNotEmpty &&
+        resultType.isNotEmpty &&
+        key.mtype != resultType) {
+      return null;
     }
     if (subscribeItem != null && subscribeItem.id != null) {
       return subscribeItem;

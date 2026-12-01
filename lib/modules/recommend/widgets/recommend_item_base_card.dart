@@ -5,6 +5,7 @@ import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_api_it
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/search/pages/search_mid_sheet.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 
@@ -29,8 +30,10 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
       child: item == null || !enableContextMenu
           ? child
           : Obx(() {
-              final subscribeItem =
-                  controller.subscribeStatusRx(item!.subscribeKey).value;
+              final subscription = item!.subscription;
+              final subscribeItem = controller
+                  .subscribeStatusRx(subscription)
+                  .value;
               final isSubscribed =
                   subscribeItem != null && subscribeItem.id != null;
               final appService = Get.find<AppService>();
@@ -85,7 +88,7 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
                   _buildSubscribeAction(
                     context,
                     isSubscribed: isSubscribed,
-                    subscribeKey: item!.subscribeKey,
+                    subscription: subscription,
                     subscribeItem: subscribeItem,
                   ),
                 if (appService.canSearch) _buildSearchAction(context),
@@ -193,7 +196,7 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
     BuildContext context, {
     required bool isSubscribed,
     SubscribeItem? subscribeItem,
-    required String subscribeKey,
+    required SubscribeLookup subscription,
   }) {
     return Material(
       child: InkWell(
@@ -201,31 +204,22 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
           Navigator.pop(context);
           final app = Get.find<AppService>();
           final revision = app.recommendSessionRevision.value;
+          final isTv = subscription.mtype == '电视剧';
           final (ok, subscribeId) = await controller.toggleMediaSubscribe(
             mediaKey: item!.mediaKey,
-            isTv: item?.type == 'tv',
+            isTv: isTv,
             isSubscribed: isSubscribed,
             doubanid: item?.douban_id?.toString(),
-            name: item?.title,
+            name: subscription.title,
             season: item?.season,
             tmdbid: item?.tmdb_id?.toString(),
-            year: item?.year,
+            year: subscription.year,
             subscribeId: subscribeItem?.id?.toString(),
           );
           if (revision != app.recommendSessionRevision.value) return;
-          final isTv = item?.type == 'tv' || item?.type == '电视剧';
           final showEditSnack =
               ok && !isSubscribed && isTv && subscribeId != null;
-          if (ok && isSubscribed) {
-            controller.clearSubscribeStatus(subscribeKey);
-          }
-          if (ok && !isSubscribed) {
-            controller.fetchAndSaveSubscribeStatus(
-              item!.mediaKey,
-              season: item?.season,
-              title: item?.title,
-            );
-          }
+          if (ok) controller.refreshChangedSubscription(subscription);
           Future.delayed(const Duration(milliseconds: 200), () {
             if (ok) {
               if (showEditSnack) {

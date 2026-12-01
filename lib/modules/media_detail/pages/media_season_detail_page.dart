@@ -101,6 +101,8 @@ class _MediaSeasonDetailPageState extends State<MediaSeasonDetailPage> {
       widget.subscribeMediaKey,
       season: _seasonNumber ?? 0,
       title: _title ?? '',
+      mtype: '电视剧',
+      year: widget.year,
     );
     _subscribeItem.value = subscribeItem;
   }

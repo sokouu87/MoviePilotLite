@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
 import 'package:moviepilot_mobile/applog/app_log.dart';
 import 'package:moviepilot_mobile/modules/login/models/login_response.dart';
+import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_api_item_ext.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/services/media_library_status.dart';
@@ -186,9 +188,14 @@ void main() {
     Get.put<ServerApiVersionService>(_V3());
     final service = Get.put(SubscribeService());
     addTearDown(Get.reset);
-    void fetch() =>
-        service.prefetchSubscribeStatus('douban:99', season: 2, title: '同名');
-    const key = 'douban:99:2:同名';
+    final key = subscribeLookup(
+      'douban:99',
+      season: 2,
+      title: '同名',
+      mtype: 'tv',
+      year: '2026',
+    );
+    void fetch() => service.prefetchSubscribeStatus(key);
     fetch();
     fetch();
     await flush();
@@ -201,6 +208,8 @@ void main() {
       'media_source': 'douban',
       'season': 2,
       'title': '同名',
+      'mtype': '电视剧',
+      'year': '2026',
     });
     app.recommendSessionRevision.value++;
     fetch();
@@ -224,5 +233,66 @@ void main() {
     api.answer(3, 200, {'id': 2});
     await flush();
     expect(service.subscribeStatusRx(key).value?.id, 2);
+  });
+
+  test('同编号电影、剧集、不同年份各自查询和缓存；海报订阅和详情使用相同身份', () async {
+    final api = Get.put<ApiClient>(_Api()) as _Api;
+    Get.put<AppService>(_Session());
+    Get.put<AppLog>(AppLog());
+    Get.put<ServerApiVersionService>(_V3());
+    final service = Get.put(SubscribeService());
+    addTearDown(Get.reset);
+    const poster = RecommendApiItem(
+      source: 'tmdb',
+      media_id: '16',
+      original_name: ' 同名 ',
+      title_year: '2026',
+      type: 'movie',
+      season: 0,
+    );
+    final film = poster.subscription;
+    final tv = poster.copyWith(type: 'tv', season: 1).subscription;
+    final remake = poster.copyWith(year: '2025').subscription;
+    for (final key in [film, tv, remake, film]) {
+      service.prefetchSubscribeStatus(key);
+    }
+    await flush();
+    expect(api.calls.length, 3);
+    final common = {'media_source': 'themoviedb', 'title': '同名'};
+    expect(api.calls[0].query, {...common, 'mtype': '电影', 'year': '2026'});
+    expect(api.calls[1].query, {
+      ...common,
+      'mtype': '电视剧',
+      'year': '2026',
+      'season': 1,
+    });
+    expect(api.calls[2].query, {...common, 'mtype': '电影', 'year': '2025'});
+    api.answer(0, 200, {'id': 41});
+    api.answer(1, 200, {'id': 41, 'type': '电影'});
+    api.answer(2, 404, null);
+    await flush();
+    final detail = subscribeLookup(
+      'themoviedb:16',
+      title: '同名',
+      mtype: '电影',
+      year: '2026',
+    );
+    expect(detail, film);
+    expect(service.subscribeStatusRx(detail).value?.id, 41);
+    expect(service.subscribeStatusRx(tv).value, isNull);
+    expect(service.subscribeStatusRx(remake).value, isNull);
+    final doubanPoster = poster
+        .copyWith(source: 'douban', media_id: '42')
+        .subscription;
+    service.subscribeStatusRx(doubanPoster);
+    service.refreshChangedSubscription(film);
+    await flush();
+    expect(api.calls.length, 5);
+    expect(api.calls[3].query?['media_source'], 'themoviedb');
+    expect(api.calls[4].query?['media_source'], 'douban');
+    api.answer(3, 404, null);
+    api.answer(4, 404, null);
+    await flush();
+    expect(service.subscribeStatusRx(film).value, isNull);
   });
 }

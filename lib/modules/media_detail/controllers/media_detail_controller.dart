@@ -14,6 +14,7 @@ import 'package:moviepilot_mobile/modules/media_detail/models/media_detail_model
 import 'package:moviepilot_mobile/modules/media_detail/models/media_notexists.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/services/api_client.dart';
@@ -696,6 +697,7 @@ class MediaDetailController extends GetxController {
       return;
     }
     final title = detail.title?.trim();
+    final year = detail.year ?? detail.title_year ?? args.year;
     final isTv = _isTv(detail);
     try {
       if (isTv &&
@@ -709,6 +711,8 @@ class MediaDetailController extends GetxController {
             mediaKey,
             season: sn,
             title: title,
+            mtype: '电视剧',
+            year: year,
           );
           if (item != null) {
             seasonSubscribeMap[sn] = item;
@@ -719,6 +723,8 @@ class MediaDetailController extends GetxController {
         final item = await _mediaDetailService.getSubscribeMediaStatus(
           mediaKey,
           title: title,
+          mtype: _mediaTypeName(detail),
+          year: year,
         );
         movieSubscribeItem.value = item;
         seasonSubscribeMap.clear();
@@ -1024,6 +1030,7 @@ class MediaDetailController extends GetxController {
 
     final apiSeason = isTv ? (season ?? 0) : season;
 
+    final revision = _appService.recommendSessionRevision.value;
     final (ok, newSubscribeId) = await _subscribeService.toggleMediaSubscribe(
       mediaKey: mediaKey,
       isTv: isTv,
@@ -1036,7 +1043,16 @@ class MediaDetailController extends GetxController {
       subscribeId: subscribeId,
     );
 
-    if (ok) {
+    if (ok && revision == _appService.recommendSessionRevision.value) {
+      _subscribeService.refreshChangedSubscription(
+        subscribeLookup(
+          mediaKey,
+          title: args.title,
+          year: args.year ?? detail.year,
+          mtype: _mediaTypeName(detail),
+          season: apiSeason,
+        ),
+      );
       await _fetchSubscribeStatus(detail);
     } else {
       subscribeLoadingState.value = false;

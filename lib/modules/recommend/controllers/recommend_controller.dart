@@ -821,11 +821,7 @@ class RecommendController extends GetxController {
 
   void _prefetchSubscribeStatuses(Iterable<RecommendApiItem> items) {
     for (final item in items) {
-      subscribeService.prefetchSubscribeStatus(
-        item.mediaKey,
-        season: item.season,
-        title: item.title,
-      );
+      subscribeService.prefetchSubscribeStatus(item.subscription);
     }
   }
 

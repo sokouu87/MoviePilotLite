@@ -169,11 +169,7 @@ class MediaSearchListController extends GetxController {
         error.value = '没有找到匹配的媒体';
       }
       for (final item in parsed) {
-        _subscribeService.prefetchSubscribeStatus(
-          item.mediaKey,
-          season: item.season,
-          title: item.title,
-        );
+        _subscribeService.prefetchSubscribeStatus(item.subscription);
       }
       if (_appService.enableFetchMediaserverLibraryStatus.value) {
         for (final item in parsed) {

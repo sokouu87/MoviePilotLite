@@ -19,6 +19,7 @@ import 'package:moviepilot_mobile/modules/recommend/pages/recommend_page.dart';
 import 'package:moviepilot_mobile/modules/recommend/widgets/recommend_item_card.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/services/media_library_status.dart';
 import 'package:moviepilot_mobile/services/ios_widget_navigation_service.dart';
@@ -101,7 +102,7 @@ class _RestrictedCalendar extends GetxController
 }
 
 class _FakeSubscribeService extends GetxService implements SubscribeService {
-  final _status = <String, Rxn<SubscribeItem>>{};
+  final _status = <SubscribeLookup, Rxn<SubscribeItem>>{};
   final libraryAnswers = <String, bool>{};
   final subscribedKeys = <String>{};
   @override
@@ -110,20 +111,14 @@ class _FakeSubscribeService extends GetxService implements SubscribeService {
   );
 
   @override
-  Rxn<SubscribeItem> subscribeStatusRx(String key) =>
+  Rxn<SubscribeItem> subscribeStatusRx(SubscribeLookup key) =>
       _status.putIfAbsent(key, Rxn<SubscribeItem>.new);
 
   @override
-  void prefetchSubscribeStatus(String mediaKey, {int? season, String? title}) {
-    if (subscribedKeys.contains(mediaKey)) {
+  void prefetchSubscribeStatus(SubscribeLookup key) {
+    if (subscribedKeys.contains(key.mediaKey)) {
       scheduleMicrotask(
-        () => subscribeStatusRx(
-          SubscribeService.subscribeKeyFor(
-            mediaKey,
-            season: season,
-            title: title,
-          ),
-        ).value = const SubscribeItem(id: 1),
+        () => subscribeStatusRx(key).value = const SubscribeItem(id: 1),
       );
     }
   }
