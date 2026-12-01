@@ -64,7 +64,14 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
   ScrollController get _scroll =>
       widget.scrollController ?? (_localScroll ??= ScrollController());
   final _target = GlobalKey();
-  _CalendarView _view = _CalendarView.list;
+  _CalendarView? _selectedView;
+  _CalendarView get _view =>
+      _selectedView ??
+      (widget.isTab
+          ? (MediaQuery.sizeOf(context).shortestSide >= 600
+                ? _CalendarView.five
+                : _CalendarView.three)
+          : _CalendarView.list);
   CalendarMediaKind? _kind;
   int? _days = 30;
   bool _needsInitialJump = true;
@@ -188,7 +195,7 @@ class _SubscribeCalendarPageState extends State<SubscribeCalendarPage> {
             const PopupMenuDivider(),
             _section('显示方式'),
             for (final view in _CalendarView.values)
-              _choice(view.label, _view == view, () => _view = view),
+              _choice(view.label, _view == view, () => _selectedView = view),
             if (!widget.isTab) ...[
               const PopupMenuDivider(),
               PopupMenuItem<VoidCallback>(

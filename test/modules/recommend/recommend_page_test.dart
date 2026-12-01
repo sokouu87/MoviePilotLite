@@ -3,9 +3,12 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:moviepilot_mobile/modules/discover/controllers/discover_controller.dart';
+import 'package:moviepilot_mobile/modules/discover/pages/discover_page.dart';
 import 'package:moviepilot_mobile/modules/index.dart';
 import 'package:moviepilot_mobile/modules/main_tab.dart';
 import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
@@ -17,8 +20,10 @@ import 'package:moviepilot_mobile/modules/recommend/widgets/recommend_item_card.
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
+import 'package:moviepilot_mobile/services/media_library_status.dart';
 import 'package:moviepilot_mobile/services/ios_widget_navigation_service.dart';
 import 'package:moviepilot_mobile/theme/app_theme.dart';
+import 'package:moviepilot_mobile/widgets/floating_glass_surface.dart';
 
 class _FakeAppService extends GetxService implements AppService {
   @override
@@ -33,9 +38,37 @@ class _FakeAppService extends GetxService implements AppService {
   @override
   bool get hasLoggedInSession => false;
   @override
+  bool hasRecommendSession = false;
+
+  @override
+  final backgroundImageBytes = Rxn<Uint8List>();
+  @override
+  final recommendSessionRevision = 0.obs;
+  @override
   bool get canDiscovery => true;
   @override
   final hideBottomNavBar = false.obs;
+  @override
+  final backgroundImageEnabled = false.obs;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FixedDiscover extends GetxController implements DiscoverController {
+  _FixedDiscover([this.items = const []]);
+  final List<RecommendApiItem> items;
+  @override
+  final sourceEntries = <DiscoverSourceEntry>[].obs;
+
+  @override
+  void ensureUserCookieRefreshed() {}
+  @override
+  List<RecommendApiItem> currentItems() => items;
+  @override
+  bool isLoading() => false;
+  @override
+  String? errorText() => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -69,13 +102,31 @@ class _RestrictedCalendar extends GetxController
 
 class _FakeSubscribeService extends GetxService implements SubscribeService {
   final _status = <String, Rxn<SubscribeItem>>{};
+  final libraryAnswers = <String, bool>{};
+  final subscribedKeys = <String>{};
+  @override
+  late final posterLibrary = PosterLibraryStatus(
+    (q) async => libraryAnswers[q.title] ?? false,
+  );
 
   @override
   Rxn<SubscribeItem> subscribeStatusRx(String key) =>
       _status.putIfAbsent(key, Rxn<SubscribeItem>.new);
 
   @override
-  void prefetchSubscribeStatus(String mediaKey, {int? season, String? title}) {}
+  void prefetchSubscribeStatus(String mediaKey, {int? season, String? title}) {
+    if (subscribedKeys.contains(mediaKey)) {
+      scheduleMicrotask(
+        () => subscribeStatusRx(
+          SubscribeService.subscribeKeyFor(
+            mediaKey,
+            season: season,
+            title: title,
+          ),
+        ).value = const SubscribeItem(id: 1),
+      );
+    }
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -201,10 +252,53 @@ void main() {
     Get.testMode = false;
   });
 
+  testWidgets('推荐与探索的真实海报在片名前同时显示入库和订阅', (tester) async {
+    final app = Get.find<AppService>() as _FakeAppService;
+    app.hasRecommendSession = true;
+    final sub = Get.find<SubscribeService>() as _FakeSubscribeService;
+    sub.libraryAnswers['双标识作品'] = true;
+    sub.subscribedKeys.add('tmdb:12');
+    const item = RecommendApiItem(
+      title: '双标识作品',
+      year: '2026',
+      type: '电影',
+      tmdb_id: '12',
+    );
+    await _mount(
+      tester,
+      loadPage: (source, page) async => (items: [item], hasMore: false),
+    );
+    void checkTitle() {
+      final title = find.text('双标识作品').hitTestable().first;
+      final tick = find.byIcon(Icons.check_circle_rounded).first;
+      final heart = find.byIcon(Icons.favorite_rounded).first;
+      expect(tester.getCenter(tick).dx, lessThan(tester.getCenter(heart).dx));
+      expect(tester.getCenter(heart).dx, lessThan(tester.getTopLeft(title).dx));
+      expect(
+        tester
+            .widget<Icon>(find.byIcon(Icons.check_circle_rounded).first)
+            .color,
+        const Color(0xFF81C784),
+      );
+    }
+
+    checkTitle();
+    Get.put<DiscoverController>(_FixedDiscover([item]));
+    await tester.tap(find.byTooltip('探索'));
+    await tester.pumpAndSettle();
+    checkTitle();
+    app.hasRecommendSession = false;
+    app.recommendSessionRevision.value++;
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.favorite_rounded), findsNothing);
+    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+    expect(find.text('双标识作品').hitTestable(), findsOneWidget);
+  });
   testWidgets('综合默认打开，五个同级标签按序显示，海报随宽度调整列数', (tester) async {
     await _mount(tester);
 
-    expect(tester.widget<TabBar>(find.byType(TabBar)).controller?.index, 0);
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller?.index, 1);
+    expect(find.byTooltip('探索').hitTestable(), findsOneWidget);
     expect(_tabLabels(tester), ['综合', '电影', '电视剧', '动漫', '国产']);
     expect(find.text('doubanMovies 1-1'), findsOneWidget);
     expect(find.text('doubanGlobal 1-1'), findsOneWidget);
@@ -229,6 +323,41 @@ void main() {
       );
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('推荐内最左探索支持点按与横滑，保留真实探索的筛选入口', (tester) async {
+    Get.put<DiscoverController>(_FixedDiscover());
+    await _mount(tester);
+
+    final view = find.byType(TabBarView);
+    await tester.tap(find.byTooltip('探索'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscoverPage), findsOneWidget);
+    expect(find.byTooltip('筛选').hitTestable(), findsOneWidget);
+    expect(find.text('当前条件没有匹配作品').hitTestable(), findsOneWidget);
+
+    await tester.drag(view, const Offset(-315, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('tmdbMovies 1-1').hitTestable(), findsOneWidget);
+
+    await tester.drag(view, const Offset(315, 0));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('筛选').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('旧探索路由打开推荐内最左页，切回综合仍能浏览榜单', (tester) async {
+    final feed = RecommendFeed(loadPage: _stablePage, now: DateTime.now);
+    addTearDown(feed.dispose);
+    Get.put<IosWidgetNavigationService>(IosWidgetNavigationService());
+    Get.put<RecommendController>(_FixedRecommendations(feed));
+    Get.put<DiscoverController>(_FixedDiscover());
+    await tester.pumpWidget(const GetMaterialApp(home: Index(initialIndex: 1)));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('筛选').hitTestable(), findsOneWidget);
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller?.index, 0);
+    await tester.tap(_category('综合'));
+    await tester.pumpAndSettle();
+    expect(find.text('tmdbMovies 1-1').hitTestable(), findsOneWidget);
   });
 
   testWidgets('切换标签各自恢复滚动，详情接收参数且返回后位置不变', (tester) async {
@@ -311,6 +440,19 @@ void main() {
         .ancestor(of: find.byTooltip('推荐'), matching: find.byType(Row))
         .first;
     final bar = find.byType(TabBar);
+    final glass = find.byType(FloatingGlassSurface);
+    expect(glass, findsNWidgets(2));
+    final colors = tester
+        .widgetList<DecoratedBox>(
+          find.descendant(of: glass, matching: find.byType(DecoratedBox)),
+        )
+        .map((box) => (box.decoration as BoxDecoration).color)
+        .toList();
+    expect(colors.where((color) => color?.a == 0.78), hasLength(2));
+    expect(
+      find.descendant(of: glass, matching: find.byType(BackdropFilter)),
+      findsNWidgets(2),
+    );
     final navOutline = find
         .ancestor(of: nav, matching: find.byType(Container))
         .first;
@@ -318,7 +460,7 @@ void main() {
     expect(tester.getRect(bar).left, tester.getRect(navOutline).left);
     expect(tester.getRect(bar).right, tester.getRect(navOutline).right);
     expect(tester.getCenter(find.byTooltip('仪表盘')).dx, 195);
-    const labels = ['探索', '日历', '仪表盘', '推荐', '搜索'];
+    const labels = ['日历', 'AI', '仪表盘', '推荐', '搜索'];
     final centers = labels
         .map((label) => tester.getCenter(find.byTooltip(label)).dx)
         .toList();
@@ -403,9 +545,11 @@ void main() {
       Get.put<MultifunctionController>(calendar);
 
       final ios = defaultTargetPlatform == TargetPlatform.iOS;
+      Offset? unselectedDateOffset;
       final nativeConfigs = <Map>[];
       late MethodChannel viewChannel;
       var createdViews = 0;
+      var glassSurfaces = 0;
       if (ios) {
         final messenger = tester.binding.defaultBinaryMessenger;
         const check = MethodChannel('native_liquid_tab_bar');
@@ -414,8 +558,18 @@ void main() {
           call,
         ) async {
           if (call.method == 'create') {
-            createdViews++;
             final args = call.arguments as Map;
+            if (args['viewType'] == 'NativeGlassSurface') {
+              glassSurfaces++;
+              expect(
+                const StandardMessageCodec().decodeMessage(
+                  ByteData.sublistView(args['params'] as Uint8List),
+                ),
+                false,
+              );
+              return null;
+            }
+            createdViews++;
             expect(args['viewType'], 'NativeTabBar');
             final bytes = args['params'] as Uint8List;
             nativeConfigs.add(
@@ -452,25 +606,53 @@ void main() {
       await tester.pumpAndSettle();
       if (ios) {
         final categories = tester.getRect(find.byType(TabBar));
+        final surface = find.byWidgetPredicate(
+          (widget) =>
+              widget is UiKitView && widget.viewType == 'NativeGlassSurface',
+        );
+        expect(
+          tester.widget<UiKitView>(surface).hitTestBehavior,
+          PlatformViewHitTestBehavior.transparent,
+        );
+        expect(tester.getRect(surface).center, categories.center);
+        expect(tester.getSize(surface).height, 51);
+        expect(glassSurfaces, 1);
         expect(categories.left, 20);
         expect(
           categories.right,
           tester.view.physicalSize.width / tester.view.devicePixelRatio - 20,
         );
+        final tabBar = tester.widget<TabBar>(find.byType(TabBar));
+        expect(tabBar.indicator, isA<BoxDecoration>());
+        await tester.tap(_category('电影'));
+        await tester.pumpAndSettle();
+        expect(tabBar.controller?.index, RecommendFeedTab.movies.index + 1);
+        await tester.drag(
+          find.byType(TabBarView),
+          Offset(categories.width * 0.8, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(tabBar.controller?.index, RecommendFeedTab.combined.index + 1);
       }
       void expectDay(int day, {MainTab selected = MainTab.recommend}) {
         if (ios) {
-          expect(nativeConfigs.last['labels'], ['探索', '日历', '仪表盘', '推荐', '搜索']);
+          expect(nativeConfigs.last['labels'], ['日历', 'AI', '仪表盘', '推荐', '搜索']);
           expect(nativeConfigs.last['showLabels'], isFalse);
-          expect(nativeConfigs.last['calendarDays'], [0, day, 0, 0, 0]);
+          expect(nativeConfigs.last['calendarDays'], [day, 0, 0, 0, 0]);
           expect(nativeConfigs.last['selectedIndex'], selected.index);
           expect(createdViews, 1);
         } else {
           final tab = find.byTooltip('日历');
-          expect(
-            find.descendant(of: tab, matching: find.text('$day')),
-            findsOneWidget,
-          );
+          final date = find.descendant(of: tab, matching: find.text('$day'));
+          final icon = find.descendant(of: tab, matching: find.byType(Icon));
+          expect(date, findsOneWidget);
+          final offset = tester.getTopLeft(date) - tester.getTopLeft(icon);
+          expect(offset.dy, 12);
+          if (selected == MainTab.calendar) {
+            expect(offset, unselectedDateOffset);
+          } else {
+            unselectedDateOffset = offset;
+          }
         }
         expect(
           selected == MainTab.calendar
@@ -560,19 +742,19 @@ void main() {
 
       await tester.tapAt(Offset(seriesTarget.center.dx, seriesTarget.top + 5));
       await tester.pumpAndSettle();
-      expect(index(), RecommendFeedTab.series.index);
+      expect(index(), RecommendFeedTab.series.index + 1);
       final drag = await tester.startGesture(tester.getCenter(view));
       await drag.moveBy(const Offset(-60, 0));
       await tester.pump();
       await drag.moveBy(const Offset(60, 0));
       await drag.up();
       await tester.pumpAndSettle();
-      expect(index(), RecommendFeedTab.series.index);
+      expect(index(), RecommendFeedTab.series.index + 1);
       expect(loads, isNot(contains(RecommendFeedSource.doubanAnimation)));
 
       await tester.drag(view, const Offset(-315, 15));
       await tester.pumpAndSettle();
-      expect(index(), RecommendFeedTab.animation.index);
+      expect(index(), RecommendFeedTab.animation.index + 1);
       expect(find.text('doubanAnimation 1-1').hitTestable(), findsOneWidget);
       expect(
         loads.where((s) => s == RecommendFeedSource.doubanAnimation),
@@ -581,7 +763,7 @@ void main() {
       expect(loads, isNot(contains(RecommendFeedSource.doubanDomestic)));
       await tester.drag(view, const Offset(310, -12));
       await tester.pumpAndSettle();
-      expect(index(), RecommendFeedTab.series.index);
+      expect(index(), RecommendFeedTab.series.index + 1);
       expect(find.text('tmdbSeries 1-1').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

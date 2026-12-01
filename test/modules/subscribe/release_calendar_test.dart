@@ -333,6 +333,8 @@ void main() {
 
   testWidgets('主标签的紧凑日程保留播出信息，多集底带和卡身都打开详情', (tester) async {
     await mount(tester, tab: true);
+    await openMenu(tester);
+    await choose(tester, '列表');
     expect(find.text('上映日历'), findsNothing);
     expect(find.byType(BackButton), findsNothing);
     expect(find.byType(ReleaseCalendarCard), findsWidgets);
@@ -428,6 +430,21 @@ void main() {
     expect(find.text('订阅 1'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (width, columns) in [(390.0, 3), (640.0, 5), (820.0, 5)]) {
+    testWidgets('日历标签默认 $width 宽显示 $columns 列', (tester) async {
+      await mount(tester, tab: true, width: width);
+      final card = find.byType(ReleaseCalendarCard).first;
+      expect(tester.widget<ReleaseCalendarCard>(card).grid, isTrue);
+      expect(
+        tester.getSize(card).width,
+        closeTo((width - 28 - 6 * (columns - 1)) / columns, .1),
+      );
+      await openMenu(tester);
+      await choose(tester, '网格 x2');
+      expect(tester.getSize(card).width, closeTo((width - 34) / 2, .1));
+    });
+  }
 
   testWidgets('320 点宽和大字号下显示按钮与两个计数同排，菜单可滚到最后一项', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;

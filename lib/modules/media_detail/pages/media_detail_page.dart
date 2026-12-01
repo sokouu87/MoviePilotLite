@@ -1,3 +1,4 @@
+import 'package:moviepilot_mobile/modules/media_detail/pages/douban_entry_page.dart';
 import 'package:moviepilot_mobile/modules/player/widgets/detail_play_section.dart';
 import 'dart:ui';
 
@@ -778,11 +779,11 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
             const SizedBox(height: 2),
             _buildDoubanSectionTitle('豆瓣短评', _openDoubanCommentList),
             const SizedBox(height: 12),
-            _buildDoubanComments(),
+            _buildDoubanComments(context),
             const SizedBox(height: 18),
             _buildDoubanSectionTitle('豆瓣影评', _openDoubanReviewList),
             const SizedBox(height: 12),
-            _buildDoubanReviews(),
+            _buildDoubanReviews(context),
             const SizedBox(height: 16),
           ],
 
@@ -828,7 +829,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     );
   }
 
-  Widget _buildDoubanComments() {
+  Widget _buildDoubanComments(BuildContext context) {
     final items = controller.doubanComments;
     final isLoading = controller.isLoadingDoubanComments.value;
     final previewItems = items.take(3).toList(growable: false);
@@ -845,7 +846,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
           child: Column(
             children: [
               for (var index = 0; index < previewItems.length; index++) ...[
-                _buildDoubanCommentTile(previewItems[index]),
+                _buildDoubanCommentTile(context, previewItems[index]),
                 if (index != previewItems.length - 1)
                   Divider(
                     height: 1,
@@ -864,7 +865,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     );
   }
 
-  Widget _buildDoubanReviews() {
+  Widget _buildDoubanReviews(BuildContext context) {
     final items = controller.doubanReviews;
     final previewItems = items.take(3).toList(growable: false);
     final isLoading = controller.isLoadingDoubanReviews.value;
@@ -881,7 +882,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
           child: Column(
             children: [
               for (var index = 0; index < previewItems.length; index++) ...[
-                _buildDoubanReviewTile(previewItems[index]),
+                _buildDoubanReviewTile(context, previewItems[index]),
                 if (index != previewItems.length - 1)
                   Divider(
                     height: 1,
@@ -997,15 +998,12 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     );
   }
 
-  Widget _buildDoubanCommentTile(DoubanComment comment) {
+  Widget _buildDoubanCommentTile(BuildContext context, DoubanComment comment) {
     final author = comment.author;
     final content = comment.comment ?? '';
-    final url = comment.url?.trim() ?? '';
     return GestureDetector(
-      behavior: url.isEmpty
-          ? HitTestBehavior.deferToChild
-          : HitTestBehavior.opaque,
-      onTap: url.isEmpty ? null : () => WebUtil.open(url: url),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => DoubanEntryPage.comment(comment).open(context),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(
@@ -1024,9 +1022,9 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                           author?.name ?? '豆瓣用户',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Colors.white,
-                            fontSize: 13,
+                            fontSize: doubanFontSize(context, 13),
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -1041,7 +1039,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.48),
-                            fontSize: 11,
+                            fontSize: doubanFontSize(context, 11),
                           ),
                         ),
                     ],
@@ -1052,7 +1050,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                       content,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.86),
-                        fontSize: 13,
+                        fontSize: doubanFontSize(context, 13),
                         height: 1.45,
                       ),
                     ),
@@ -1072,7 +1070,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                           '${comment.voteCount} 有用',
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.48),
-                            fontSize: 11,
+                            fontSize: doubanFontSize(context, 11),
                           ),
                         ),
                       ],
@@ -1087,16 +1085,13 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     );
   }
 
-  Widget _buildDoubanReviewTile(DoubanReview review) {
+  Widget _buildDoubanReviewTile(BuildContext context, DoubanReview review) {
     final author = review.author;
     final title = review.title ?? '豆瓣影评';
     final abstract = review.abstract ?? '';
-    final url = review.url?.trim() ?? '';
     return GestureDetector(
-      behavior: url.isEmpty
-          ? HitTestBehavior.deferToChild
-          : HitTestBehavior.opaque,
-      onTap: url.isEmpty ? null : () => WebUtil.open(url: url),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => DoubanEntryPage.review(review).open(context),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Column(
@@ -1106,9 +1101,9 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
               title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 color: Colors.white,
-                fontSize: 14,
+                fontSize: doubanFontSize(context, 14),
                 fontWeight: FontWeight.w800,
                 height: 1.3,
               ),
@@ -1125,7 +1120,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.72),
-                      fontSize: 12,
+                      fontSize: doubanFontSize(context, 12),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -1140,7 +1135,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.46),
-                      fontSize: 11,
+                      fontSize: doubanFontSize(context, 11),
                     ),
                   ),
               ],
@@ -1153,7 +1148,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.80),
-                  fontSize: 13,
+                  fontSize: doubanFontSize(context, 13),
                   height: 1.5,
                 ),
               ),
@@ -1166,6 +1161,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                 children: [
                   if ((review.usefulCount ?? 0) > 0)
                     _buildDoubanMeta(
+                      context,
                       CupertinoIcons.hand_thumbsup,
                       '${review.usefulCount} 有用',
                     ),
@@ -1174,6 +1170,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
                     const SizedBox(width: 12),
                   if ((review.commentsCount ?? 0) > 0)
                     _buildDoubanMeta(
+                      context,
                       CupertinoIcons.chat_bubble,
                       '${review.commentsCount} 回应',
                     ),
@@ -1186,7 +1183,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     );
   }
 
-  Widget _buildDoubanMeta(IconData icon, String text) {
+  Widget _buildDoubanMeta(BuildContext context, IconData icon, String text) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1196,7 +1193,7 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
           text,
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.48),
-            fontSize: 11,
+            fontSize: doubanFontSize(context, 11),
           ),
         ),
       ],

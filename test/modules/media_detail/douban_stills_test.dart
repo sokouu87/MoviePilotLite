@@ -410,6 +410,111 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('去豆瓣看剧照'), findsOneWidget);
   });
+  testWidgets(
+    'Android 双指缩放、单指平移，缩回后支持八向退出',
+    (tester) async {
+      for (var i = 1; i <= 3; i++) {
+        await seedImage(still(i), full: false);
+        await seedImage(still(i), full: true);
+      }
+      await tester.pumpWidget(
+        app(
+          (s, r) async =>
+              DoubanStillsPage([still(1), still(2), still(3)], null),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> open() async {
+        await tester.tap(find.bySemanticsLabel('查看第 2 张剧照'));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      final page = find.byType(PageView);
+      final center = tester.getCenter(page);
+      final controller = tester
+          .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+          .transformationController!;
+      Future<void> pinch(double start, double end) async {
+        final left = await tester.startGesture(center - Offset(start, 0));
+        await left.moveBy(const Offset(-24, 0));
+        final right = await tester.startGesture(center + Offset(start, 0));
+        for (var i = 1; i <= 10; i++) {
+          final gap = start + (end - start) * i / 10;
+          await left.moveTo(center - Offset(gap, 0));
+          await right.moveTo(center + Offset(gap, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await left.up();
+        await right.moveBy(const Offset(0, 80));
+        await right.up();
+        await tester.pumpAndSettle();
+      }
+
+      await pinch(35, 150);
+      expect(controller.value.getMaxScaleOnAxis(), greaterThan(1.5));
+      final translation = controller.value.getTranslation();
+      await tester.dragFrom(center, const Offset(80, 60));
+      await tester.pumpAndSettle();
+      expect(controller.value.getTranslation(), isNot(translation));
+      expect(find.text('剧照 · 2'), findsOneWidget);
+      await pinch(160, 18);
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(1, .01));
+      for (final direction in [
+        const Offset(0, -100),
+        const Offset(0, 100),
+        const Offset(-90, -90),
+        const Offset(90, -90),
+        const Offset(-90, 90),
+        const Offset(90, 90),
+        const Offset(100, 0),
+        const Offset(-100, 0),
+      ]) {
+        final start = direction.dy == 0
+            ? tester.getTopLeft(page) + Offset(direction.dx > 0 ? 70 : 730, 230)
+            : center;
+        await tester.dragFrom(start, direction);
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(CloseButton),
+          findsNothing,
+          reason: '退出方向 $direction',
+        );
+        if (direction != const Offset(-100, 0)) await open();
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets('相册缩略图续页并定位大图', (tester) async {
+    final starts = <int>[];
+    for (var i = 1; i <= 7; i++) {
+      await seedImage(still(i), full: false);
+      await seedImage(still(i), full: true);
+    }
+    await tester.pumpWidget(
+      app((start, r) async {
+        starts.add(start);
+        return start == 0
+            ? DoubanStillsPage(List.generate(6, (i) => still(i + 1)), 32)
+            : DoubanStillsPage([still(7)], null);
+      }),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('查看第 1 张剧照'));
+    await tester.pumpAndSettle();
+    expect(starts, [0]);
+    await tester.tap(find.byTooltip('全部剧照'));
+    await tester.pumpAndSettle();
+    expect(starts, [0, 32]);
+    await tester.tap(find.bySemanticsLabel('浏览第 7 张剧照'));
+    await tester.pumpAndSettle();
+    expect(find.text('剧照 · 7'), findsOneWidget);
+    final shown = tester.widget<CachedNetworkImage>(
+      find.byType(CachedNetworkImage).hitTestable().first,
+    );
+    expect(shown.imageUrl, still(7).large);
+  });
   testWidgets('打开缩略图、滑动续页、双击缩放再解除', (tester) async {
     for (int i = 1; i <= 5; i++) {
       await seedImage(still(i), full: false);

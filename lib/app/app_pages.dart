@@ -28,7 +28,6 @@ import 'package:talker_flutter/talker_flutter.dart';
 
 import 'package:moviepilot_mobile/modules/agent/controllers/agent_controller.dart';
 import 'package:moviepilot_mobile/modules/agent/pages/agent_chat_page.dart';
-import 'package:moviepilot_mobile/modules/agent/repositories/agent_repository.dart';
 import 'package:moviepilot_mobile/modules/dashboard/controllers/dashboard_controller.dart';
 import 'package:moviepilot_mobile/modules/dashboard/pages/dashboard_page.dart';
 import 'package:moviepilot_mobile/modules/dashboard/pages/background_task_list_page.dart';
@@ -182,14 +181,7 @@ List<GetPage> buildAppPages() => [
   GetPage(
     name: '/agent',
     page: () => const AgentChatPage(),
-    binding: BindingsBuilder(() {
-      if (!Get.isRegistered<AgentRepository>()) {
-        Get.lazyPut(() => AgentRepository(), fenix: true);
-      }
-      if (!Get.isRegistered<AgentController>()) {
-        Get.put(AgentController(), permanent: true);
-      }
-    }),
+    binding: BindingsBuilder(AgentController.register),
   ),
   GetPage(
     name: '/background-task-list',

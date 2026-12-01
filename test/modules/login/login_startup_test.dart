@@ -126,7 +126,7 @@ void main() {
       fast: false,
     ),
     (
-      name: '旧版探索编号恢复到第一位且仍须探测网络',
+      name: '旧版探索编号继续传递给主导航且仍须探测网络',
       tab: 2,
       allowed: true,
       cacheUser: 1,
@@ -135,7 +135,7 @@ void main() {
       fast: false,
     ),
     (
-      name: '旧版更多编号恢复到第二位日历',
+      name: '旧版更多编号恢复到第一位日历',
       tab: 3,
       allowed: true,
       cacheUser: 1,
@@ -214,7 +214,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final login = Get.find<LoginController>();
-      final expectedPosition = const [2, 3, 0, 1, 4][scenario.tab];
+      final expectedPosition = const [2, 3, 5, 0, 4][scenario.tab];
       if (scenario.fast) {
         expect(auth.probes, isEmpty);
         expect(app.hasRecommendSession, isTrue);
@@ -241,9 +241,9 @@ void main() {
   }
 
   test('主导航显示顺序与旧版设置双向兼容', () {
-    expect(MainTab.values.map((tab) => tab.label), [
-      '探索',
+    expect(MainTab.navigationTabs.map((tab) => tab.label), [
       '日历',
+      'AI',
       '仪表盘',
       '推荐',
       '搜索',
@@ -254,6 +254,7 @@ void main() {
       (2, MainTab.discover),
       (3, MainTab.calendar),
       (4, MainTab.search),
+      (5, MainTab.ai),
     ]) {
       expect(MainTab.fromPreference(oldId), tab);
       expect(tab.preferenceId, oldId);

@@ -1,3 +1,4 @@
+import 'package:moviepilot_mobile/modules/media_detail/pages/douban_entry_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -174,7 +175,7 @@ class _DoubanCommentListPageState extends State<DoubanCommentListPage> {
                   createTime: item.createTime,
                   usefulCount: item.voteCount ?? 0,
                   content: item.comment,
-                  url: item.url,
+                  onTap: () => DoubanEntryPage.comment(item).open(context),
                 );
               },
             ),

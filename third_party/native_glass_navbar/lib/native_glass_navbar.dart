@@ -5,8 +5,26 @@ export 'liquid_glass_helper.dart';
 import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 import 'package:native_glass_navbar/liquid_glass_helper.dart';
+
+/// iOS 26 标准液态玻璃背景，交互交给 Flutter 前景控件。
+class NativeGlassSurface extends StatelessWidget {
+  const NativeGlassSurface({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    return UiKitView(
+      key: ValueKey(brightness),
+      viewType: 'NativeGlassSurface',
+      creationParams: brightness == Brightness.dark,
+      creationParamsCodec: const StandardMessageCodec(),
+      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+    );
+  }
+}
 
 /// Represents a tab item in the [NativeGlassNavBar].
 class NativeGlassNavBarItem {

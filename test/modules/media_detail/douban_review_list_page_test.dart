@@ -69,6 +69,11 @@ void main() {
     expect(find.text('第一篇影评'), findsOneWidget);
     expect(find.byType(DoubanListItem), findsOneWidget);
     expect(service.starts, isEmpty);
+    await tester.tap(find.text('第一篇影评'));
+    await tester.pumpAndSettle();
+    expect(find.text('影评摘要'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('查看更多影评 · 共 2'));
     await tester.pumpAndSettle();
     expect(find.text('第一篇影评'), findsOneWidget);

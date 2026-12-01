@@ -1,0 +1,382 @@
+part of 'douban_stills_section.dart';
+
+class _StillsViewer extends StatefulWidget {
+  const _StillsViewer({
+    required this.album,
+    required this.initialPhoto,
+    required this.imageScope,
+    required this.openDouban,
+  });
+  final _StillsAlbum album;
+  final DoubanStill initialPhoto;
+  final String imageScope;
+  final VoidCallback? openDouban;
+  @override
+  State<_StillsViewer> createState() => _StillsViewerState();
+}
+
+class _StillsViewerState extends State<_StillsViewer> {
+  late List<DoubanStill> _photos = widget.album.visible;
+  late int _index = _photos
+      .indexWhere((p) => p.id == widget.initialPhoto.id)
+      .clamp(0, _photos.length);
+  late final _pages = PageController(initialPage: _index);
+  @override
+  void initState() {
+    super.initState();
+    widget.album.addListener(_update);
+    _loadNearEnd();
+  }
+
+  void _update() {
+    final current = _photos.elementAtOrNull(_index)?.id;
+    final updated = widget.album.visible;
+    final keep = updated.indexWhere((p) => p.id == current);
+    final index = updated.isEmpty
+        ? 0
+        : keep >= 0
+        ? keep
+        : _index.clamp(0, updated.length - 1);
+    final moved = index != _index;
+    setState(() {
+      _photos = updated;
+      _index = index;
+    });
+    if (moved && updated.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pages.hasClients && _photos.isNotEmpty) {
+          _pages.jumpToPage(_index);
+        }
+      });
+    }
+  }
+
+  Future<void> _openGrid() async {
+    final selected = await showModalBottomSheet<DoubanStill>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.black,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: .85,
+        child: ListenableBuilder(
+          listenable: widget.album,
+          builder: (context, _) {
+            final photos = widget.album.visible;
+            return Column(
+              children: [
+                ListTile(
+                  title: const Text(
+                    '全部剧照',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                  trailing: CloseButton(
+                    color: Colors.white,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+                Expanded(
+                  child: GridView.builder(
+                    padding: const EdgeInsets.all(8),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 144,
+                          crossAxisSpacing: 4,
+                          mainAxisSpacing: 4,
+                        ),
+                    itemCount:
+                        photos.length +
+                        (widget.album.next != null && !widget.album.probing
+                            ? 1
+                            : 0),
+                    itemBuilder: (context, i) {
+                      if (i == photos.length) {
+                        if (!widget.album.error && !widget.album.loading) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (context.mounted && !widget.album.error) {
+                              unawaited(widget.album.loadNext());
+                            }
+                          });
+                        }
+                        return widget.album.error
+                            ? IconButton(
+                                tooltip: '重试加载剧照',
+                                onPressed: widget.album.loadNext,
+                                icon: const Icon(
+                                  Icons.refresh,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Center(child: CircularProgressIndicator());
+                      }
+                      final photo = photos[i];
+                      return Semantics(
+                        label: '浏览第 ${i + 1} 张剧照',
+                        button: true,
+                        child: InkWell(
+                          onTap: () => Navigator.pop(context, photo),
+                          child: _image(
+                            photo,
+                            scope: widget.imageScope,
+                            source: widget.album.source,
+                            full: false,
+                            onError: () => scheduleMicrotask(
+                              () => widget.album.markBroken(photo),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (!mounted || selected == null || !_pages.hasClients) return;
+    // 相册可能刚加载了新页，等待底层 PageView 更新滚动范围。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_pages.hasClients) return;
+      final target = _photos.indexWhere((p) => p.id == selected.id);
+      if (target < 0) return;
+      _pages.jumpToPage(target);
+      setState(() => _index = target);
+      _loadNearEnd();
+    });
+  }
+
+  void _loadNearEnd() {
+    if (_photos.isNotEmpty &&
+        !widget.album.probing &&
+        _index >= _photos.length - 2 &&
+        !widget.album.error) {
+      unawaited(widget.album.loadNext());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.album.removeListener(_update);
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        iconTheme: const IconThemeData(color: Colors.white),
+        actionsIconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: Theme.of(
+          context,
+        ).textTheme.titleMedium?.copyWith(color: Colors.white),
+        leading: CloseButton(onPressed: () => Navigator.of(context).pop()),
+        title: Text(
+          _photos.isEmpty
+              ? widget.album.title
+              : '${widget.album.title} · ${_index + 1}',
+        ),
+        actions: [
+          if (_photos.isNotEmpty)
+            IconButton(
+              tooltip: '全部剧照',
+              icon: const Icon(Icons.photo_library_outlined),
+              onPressed: _openGrid,
+            ),
+          if (widget.album.error && _index >= _photos.length - 2)
+            IconButton(
+              onPressed: widget.album.loadNext,
+              tooltip: '重试加载剧照',
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
+      ),
+      bottomNavigationBar: _photos.isEmpty
+          ? null
+          : const SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  '横滑图片翻页 · 从边缘滑动退出',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ),
+            ),
+      body: SafeArea(
+        top: false,
+        child: _photos.isEmpty
+            ? Center(
+                child: TextButton(
+                  onPressed: widget.openDouban ?? widget.album.retry,
+                  child: Text(widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照'),
+                ),
+              )
+            : PageView.builder(
+                controller: _pages,
+                itemCount: _photos.length,
+                physics: const NeverScrollableScrollPhysics(),
+                onPageChanged: (index) {
+                  if (index >= _photos.length) return;
+                  setState(() {
+                    _index = index;
+                  });
+                  _loadNearEnd();
+                },
+                itemBuilder: (context, i) {
+                  final p = _photos[i];
+                  final fallback = Center(
+                    child: TextButton(
+                      onPressed: widget.openDouban ?? widget.album.retry,
+                      child: Text(
+                        widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照',
+                      ),
+                    ),
+                  );
+                  return _ZoomableStill(
+                    key: ValueKey(p.id),
+                    onSwipe: (delta, onPhoto) {
+                      if (i != _index) return;
+                      final horizontal = delta.dx.abs() > delta.dy.abs() * 1.6;
+                      final target = i + (delta.dx < 0 ? 1 : -1);
+                      if (onPhoto &&
+                          horizontal &&
+                          target >= 0 &&
+                          target < _photos.length) {
+                        _pages.animateToPage(
+                          target,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOut,
+                        );
+                      } else {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                    child: _image(
+                      p,
+                      source: widget.album.source,
+                      scope: widget.imageScope,
+                      full: true,
+                      onError: () => scheduleMicrotask(
+                        () => widget.album.refreshIfExpired(p),
+                      ),
+                      fallback: _image(
+                        p,
+                        source: widget.album.source,
+                        scope: widget.imageScope,
+                        full: false,
+                        contain: true,
+                        fallback: fallback,
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+}
+
+class _ZoomableStill extends StatefulWidget {
+  const _ZoomableStill({super.key, required this.onSwipe, required this.child});
+  final void Function(Offset delta, bool onPhoto) onSwipe;
+  final Widget child;
+  @override
+  State<_ZoomableStill> createState() => _ZoomableStillState();
+}
+
+class _ZoomableStillState extends State<_ZoomableStill> {
+  final _transform = TransformationController();
+  bool _zoomed = false;
+  final _pointers = <int>{};
+  Offset? _origin;
+  bool _onPhoto = false;
+
+  void _down(PointerDownEvent event) {
+    _pointers.add(event.pointer);
+    if (_pointers.length != 1 || _zoomed) {
+      _origin = null;
+      return;
+    }
+    _origin = event.position;
+    final box = context.findRenderObject() as RenderBox;
+    final local = box.globalToLocal(event.position);
+    // 满屏照片也保留两侧退出区域。
+    _onPhoto = local.dx >= 32 && local.dx <= box.size.width - 32;
+    if (!_onPhoto) return;
+    final hit = BoxHitTestResult();
+    box.hitTest(hit, position: local);
+    for (final entry in hit.path) {
+      final image = entry.target;
+      if (image is! RenderImage || image.image == null) continue;
+      final pixels = image.image!;
+      final fitted = applyBoxFit(
+        image.fit ?? BoxFit.contain,
+        Size(pixels.width.toDouble(), pixels.height.toDouble()),
+        image.size,
+      ).destination;
+      _onPhoto = Alignment.center
+          .inscribe(fitted, Offset.zero & image.size)
+          .contains(image.globalToLocal(event.position));
+      break;
+    }
+  }
+
+  void _up(PointerUpEvent event) {
+    _pointers.remove(event.pointer);
+    final origin = _origin;
+    _origin = null;
+    if (origin == null || _zoomed) return;
+    final delta = event.position - origin;
+    if (delta.distance >= 64) widget.onSwipe(delta, _onPhoto);
+  }
+
+  Offset _tap = Offset.zero;
+  @override
+  void dispose() {
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _updateZoom() {
+    final value = _transform.value.getMaxScaleOnAxis() > 1.01;
+    if (_zoomed != value) {
+      setState(() => _zoomed = value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: _down,
+    onPointerUp: _up,
+    onPointerCancel: (event) {
+      _pointers.remove(event.pointer);
+      _origin = null;
+    },
+    child: GestureDetector(
+      onDoubleTapDown: (d) => _tap = d.localPosition,
+      onDoubleTap: () {
+        _transform.value = _zoomed
+            ? Matrix4.identity()
+            : (Matrix4.identity()
+                ..setEntry(0, 0, 2.0)
+                ..setEntry(1, 1, 2.0)
+                ..setTranslationRaw(-_tap.dx, -_tap.dy, 0));
+        _updateZoom();
+      },
+      child: InteractiveViewer(
+        transformationController: _transform,
+        panEnabled: _zoomed,
+        onInteractionUpdate: (_) => _updateZoom(),
+        child: SizedBox.expand(child: widget.child),
+      ),
+    ),
+  );
+}

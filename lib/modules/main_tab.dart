@@ -1,13 +1,6 @@
 import 'package:flutter/material.dart';
 
 enum MainTab {
-  discover(
-    2,
-    '探索',
-    Icons.explore_outlined,
-    Icons.explore_rounded,
-    'safari.fill',
-  ),
   calendar(
     3,
     '日历',
@@ -15,6 +8,7 @@ enum MainTab {
     Icons.calendar_today_rounded,
     'calendar',
   ),
+  ai(5, 'AI', Icons.auto_awesome_outlined, Icons.auto_awesome, 'sparkles'),
   dashboard(0, '仪表盘', Icons.home_outlined, Icons.home_rounded, 'house.fill'),
   recommend(1, '推荐', Icons.movie_outlined, Icons.movie_rounded, 'film.fill'),
   search(
@@ -23,7 +17,11 @@ enum MainTab {
     Icons.search_rounded,
     Icons.search_rounded,
     'magnifyingglass',
-  );
+  ),
+  // 旧版存储和路由仍可指向探索，主界面会在推荐内打开它。
+  discover(2, '探索', Icons.explore_outlined, Icons.explore, 'safari.fill');
+
+  static const navigationTabs = [calendar, ai, dashboard, recommend, search];
 
   const MainTab(
     this.preferenceId,

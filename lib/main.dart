@@ -10,7 +10,6 @@ import 'package:moviepilot_mobile/l10n/app_localizations.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/theme/app_scaffold_background.dart';
 import 'package:moviepilot_mobile/theme/app_theme.dart';
-import 'package:moviepilot_mobile/widgets/agent_floating_entry.dart';
 import 'package:talker_flutter/talker_flutter.dart';
 
 Future<void> main() async {
@@ -45,7 +44,6 @@ class MyApp extends StatelessWidget {
         navigatorObservers: [
           // 添加Talker路由观察器
           routeObserver,
-          AgentFloatingRouteObserver(),
         ],
         getPages: buildAppPages(),
         // 配置错误处理
@@ -53,13 +51,7 @@ class MyApp extends StatelessWidget {
           return AppScaffoldBackground(
             child: TalkerWrapper(
               talker: talker.talker,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  child ?? const SizedBox.shrink(),
-                  const AgentFloatingEntry(),
-                ],
-              ),
+              child: child ?? const SizedBox.shrink(),
             ),
           );
         },

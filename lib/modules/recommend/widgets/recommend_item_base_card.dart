@@ -199,6 +199,8 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
       child: InkWell(
         onTap: () async {
           Navigator.pop(context);
+          final app = Get.find<AppService>();
+          final revision = app.recommendSessionRevision.value;
           final (ok, subscribeId) = await controller.toggleMediaSubscribe(
             mediaKey: item!.mediaKey,
             isTv: item?.type == 'tv',
@@ -210,6 +212,7 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
             year: item?.year,
             subscribeId: subscribeItem?.id?.toString(),
           );
+          if (revision != app.recommendSessionRevision.value) return;
           final isTv = item?.type == 'tv' || item?.type == '电视剧';
           final showEditSnack =
               ok && !isSubscribed && isTv && subscribeId != null;

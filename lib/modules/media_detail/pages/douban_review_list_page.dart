@@ -1,3 +1,4 @@
+import 'package:moviepilot_mobile/modules/media_detail/pages/douban_entry_page.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -255,7 +256,7 @@ class DoubanReviewListPage extends GetWidget<DoubanReviewListController> {
           createTime: review.createTime,
           usefulCount: review.usefulCount ?? 0,
           commentsCount: review.commentsCount ?? 0,
-          url: review.url,
+          onTap: () => DoubanEntryPage.review(review).open(context),
         );
       },
     );

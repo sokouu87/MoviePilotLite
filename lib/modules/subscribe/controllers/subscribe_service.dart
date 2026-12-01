@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'package:moviepilot_mobile/services/media_library_status.dart';
 
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/applog/app_log.dart';
@@ -40,10 +41,34 @@ class SubscribeService extends GetxService {
   }) =>
       '$mediaKey${season != null ? ':$season' : ''}${title != null ? ':$title' : ''}';
 
-  Rxn<SubscribeItem> subscribeStatusRx(String key) =>
-      _statusRxByKey.putIfAbsent(key, Rxn<SubscribeItem>.new);
+  late final posterLibrary = PosterLibraryStatus(
+    (query) => fetchMediaLibraryStatus(
+      _apiClient,
+      query,
+      _appService.loginResponse!.accessToken,
+      server: _appService.baseUrl!.trim().replaceFirst(RegExp(r'/+$'), ''),
+    ),
+  );
+  int? _seenRevision;
 
-  SubscribeItem? subscribeStatusOf(String key) => _statusRxByKey[key]?.value;
+  int _sessionRevision() {
+    final revision = _appService.recommendSessionRevision.value;
+    if (revision != _seenRevision) {
+      _statusRxByKey.clear();
+      _statusResolvedAt.clear();
+      _prefetchInflightKeys.clear();
+      _prefetchQueue.clear();
+      _seenRevision = revision;
+    }
+    return revision;
+  }
+
+  Rxn<SubscribeItem> subscribeStatusRx(String key) {
+    _sessionRevision();
+    return _statusRxByKey.putIfAbsent(key, Rxn<SubscribeItem>.new);
+  }
+
+  SubscribeItem? subscribeStatusOf(String key) => subscribeStatusRx(key).value;
 
   void setSubscribeStatus(String key, SubscribeItem? item) {
     subscribeStatusRx(key).value = item;
@@ -61,20 +86,21 @@ class SubscribeService extends GetxService {
   /// 列表场景的后台状态预取：已有新鲜结果或正在排队的 key 直接跳过，
   /// 其余进入限流队列串行消化。
   void prefetchSubscribeStatus(String mediaKey, {int? season, String? title}) {
+    final revision = _sessionRevision();
     final key = subscribeKeyFor(mediaKey, season: season, title: title);
     if (_isPrefetchFresh(key) || _prefetchInflightKeys.contains(key)) return;
     _prefetchInflightKeys.add(key);
     _prefetchQueue.add(() async {
       try {
         if (_isPrefetchFresh(key)) return;
-        final item = await getSubscribeMediaStatus(
+        final item = await _readSubscribeStatus(
           mediaKey,
           season: season,
           title: title,
         );
-        setSubscribeStatus(key, item);
+        if (_sessionRevision() == revision) setSubscribeStatus(key, item);
       } finally {
-        _prefetchInflightKeys.remove(key);
+        if (_sessionRevision() == revision) _prefetchInflightKeys.remove(key);
       }
     });
     _drainPrefetchQueue();
@@ -107,11 +133,13 @@ class SubscribeService extends GetxService {
     int? season,
     String? title,
   }) async {
+    final revision = _sessionRevision();
     final subscribeItem = await getSubscribeMediaStatus(
       mediaKey,
       season: season,
       title: title,
     );
+    if (_sessionRevision() != revision) return null;
     setSubscribeStatus(
       subscribeKeyFor(mediaKey, season: season, title: title),
       subscribeItem,
@@ -128,38 +156,51 @@ class SubscribeService extends GetxService {
     String? title,
   }) async {
     try {
-      final identity = MediaIdentity.parse(mediaKey);
-      final useV3 = identity != null && await _serverApiVersionService.isV3();
-      final path = useV3
-          ? '/api/v1/subscribe/media/${identity.id}'
-          : '/api/v1/subscribe/media/$mediaKey';
-      final query = <String, dynamic>{};
-      if (useV3) query['media_source'] = identity.source;
-      if (season != null) query['season'] = season;
-      if (title != null && title.trim().isNotEmpty) {
-        query['title'] = title.trim();
-      }
-      final response = await _apiClient.get<dynamic>(
-        path,
-        queryParameters: query.isNotEmpty ? query : null,
-      );
-      if (response.statusCode == 404 || response.statusCode == 204) return null;
-      if (response.statusCode != 200) return null;
-      final data = response.data;
-      SubscribeItem? subscribeItem;
-      if (data is Map) {
-        subscribeItem = SubscribeItem.fromJson(
-          normalizeSubscribeJson(Map<String, dynamic>.from(data)),
-        );
-      }
-      if (subscribeItem != null && subscribeItem.id != null) {
-        return subscribeItem;
-      }
-      return null;
+      return await _readSubscribeStatus(mediaKey, season: season, title: title);
     } catch (e) {
       _log.handle(e, message: '获取订阅状态失败');
       return null;
     }
+  }
+
+  Future<SubscribeItem?> _readSubscribeStatus(
+    String mediaKey, {
+    int? season,
+    String? title,
+  }) async {
+    final server = _appService.baseUrl?.trim().replaceFirst(RegExp(r'/+$'), '');
+    final token = _appService.loginResponse?.accessToken;
+    final revision = _sessionRevision();
+    final identity = MediaIdentity.parse(mediaKey);
+    final useV3 = identity != null && await _serverApiVersionService.isV3();
+    if (_sessionRevision() != revision) return null;
+    final path = useV3
+        ? '/api/v1/subscribe/media/${identity.id}'
+        : '/api/v1/subscribe/media/$mediaKey';
+    final query = <String, dynamic>{};
+    if (useV3) query['media_source'] = identity.source;
+    if (season != null) query['season'] = season;
+    if (title != null && title.trim().isNotEmpty) {
+      query['title'] = title.trim();
+    }
+    final response = await _apiClient.get<dynamic>(
+      server == null ? path : '$server$path',
+      token: token,
+      queryParameters: query.isNotEmpty ? query : null,
+    );
+    if (response.statusCode == 404 || response.statusCode == 204) return null;
+    if (response.statusCode != 200) throw StateError('获取订阅状态失败');
+    final data = response.data;
+    SubscribeItem? subscribeItem;
+    if (data is Map) {
+      subscribeItem = SubscribeItem.fromJson(
+        normalizeSubscribeJson(Map<String, dynamic>.from(data)),
+      );
+    }
+    if (subscribeItem != null && subscribeItem.id != null) {
+      return subscribeItem;
+    }
+    return null;
   }
 
   Future<(bool isSuccess, int? subscribeId)> toggleMediaSubscribe({
@@ -332,8 +373,7 @@ class SubscribeService extends GetxService {
         'season': season,
       },
     );
-    final ok =
-        response.statusCode == 200 && response.data['success'] == true;
+    final ok = response.statusCode == 200 && response.data['success'] == true;
     if (ok) _refreshCalendarWidget();
     return ok;
   }
@@ -341,8 +381,7 @@ class SubscribeService extends GetxService {
   Future<bool> deleteSubscribes(String id) async {
     if (!_ensureCanSubscribe()) return false;
     final response = await _apiClient.delete('/api/v1/subscribe/$id');
-    final ok =
-        response.statusCode == 200 && response.data['success'] == true;
+    final ok = response.statusCode == 200 && response.data['success'] == true;
     if (ok) _refreshCalendarWidget();
     return ok;
   }

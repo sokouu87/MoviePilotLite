@@ -38,6 +38,28 @@ class CommentService extends GetxService implements MediaDetailService {
 
 void main() {
   tearDown(Get.reset);
+  testWidgets('手机维持原字号，mini 平板正文放大', (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    for (final width in [390.0, 520.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DoubanListItem(
+              authorName: '读者',
+              content: '评论正文',
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final content = tester.widget<Text>(find.text('评论正文'));
+      expect(content.style?.fontSize, width < 520 ? 13 : 16);
+    }
+  });
   testWidgets('短评列表复用预览并可重试加载更多', (tester) async {
     final service = CommentService();
     Get.put<MediaDetailService>(service);
@@ -69,6 +91,11 @@ void main() {
     expect(find.text('第一条短评'), findsOneWidget);
     expect(find.byType(DoubanListItem), findsOneWidget);
     expect(service.starts, isEmpty);
+    await tester.tap(find.text('第一条短评'));
+    await tester.pumpAndSettle();
+    expect(find.text('MoviePilot 未提供这条短评的回应数据。'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('查看更多短评 · 共 2'));
     await tester.pumpAndSettle();
     expect(find.text('加载失败，请重试'), findsOneWidget);

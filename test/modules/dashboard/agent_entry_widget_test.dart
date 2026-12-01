@@ -2,42 +2,116 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:moviepilot_mobile/applog/app_log.dart';
+import 'package:moviepilot_mobile/modules/agent/controllers/agent_controller.dart';
+import 'package:moviepilot_mobile/modules/agent/models/agent_models.dart';
+import 'package:moviepilot_mobile/modules/agent/repositories/agent_repository.dart';
+import 'package:moviepilot_mobile/modules/agent/services/agent_local_cache.dart';
+import 'package:moviepilot_mobile/modules/index.dart';
 import 'package:moviepilot_mobile/modules/login/models/login_response.dart';
+import 'package:moviepilot_mobile/modules/main_tab.dart';
+import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
-import 'package:moviepilot_mobile/widgets/agent_floating_entry.dart';
+import 'package:moviepilot_mobile/services/ios_widget_navigation_service.dart';
+import 'package:moviepilot_mobile/utils/prefs_keys.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _RestrictedCalendar extends GetxController
+    implements MultifunctionController {
+  @override
+  bool get canAccessSubscribe => false;
+
+  @override
+  Future<void> refreshDashboard({bool force = false}) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ChatRepository implements AgentRepositoryContract {
+  @override
+  Future<List<AgentSession>> fetchSessions({
+    int page = 1,
+    int count = 30,
+  }) async => [];
+
+  @override
+  Future<List<AgentChatMessage>> fetchSessionMessages(String sessionId) async =>
+      [];
+
+  @override
+  Future<Stream<AgentStreamEvent>> sendMessage({
+    required String text,
+    required String sessionId,
+    String? clientSessionId,
+  }) async => Stream.fromIterable(const [
+    AgentStreamEvent(type: 'start', sessionId: 'test-chat'),
+    AgentStreamEvent(type: 'delta', content: '这是测试回复'),
+  ]);
+}
+
+class _EmptyChatCache extends AgentLocalCache {
+  @override
+  Future<List<AgentSession>> loadSessions() async => [];
+
+  @override
+  Future<void> saveSessions(List<AgentSession> sessions) async {}
+
+  @override
+  Future<({String serverSessionId, String clientSessionId})?>
+  loadLastSession() async => null;
+
+  @override
+  Future<void> saveMessages(
+    String sessionKey,
+    List<AgentChatMessage> messages,
+  ) async {}
+
+  @override
+  Future<void> migrateMessages(String fromKey, String toKey) async {}
+
+  @override
+  Future<void> saveLastSession({
+    required String serverSessionId,
+    required String clientSessionId,
+  }) async {}
+}
 
 void main() {
   setUp(() {
     Get.testMode = true;
-    agentFloatingEntryRouteHidden.value = false;
     SharedPreferences.setMockInitialValues({});
+    Get.put(AppLog());
     Get.put(AppService());
+    Get.put(IosWidgetNavigationService());
+    Get.put<MultifunctionController>(_RestrictedCalendar());
   });
 
-  tearDown(Get.reset);
+  tearDown(() {
+    Get.reset();
+    Get.testMode = false;
+  });
 
-  Widget buildHarness() {
-    return GetMaterialApp(
-      navigatorObservers: [AgentFloatingRouteObserver()],
-      getPages: [
-        GetPage(
-          name: '/agent',
-          page: () => const Scaffold(body: Text('agent page')),
-        ),
-      ],
-      home: const Scaffold(
-        body: Stack(
-          fit: StackFit.expand,
-          children: [SizedBox.expand(), AgentFloatingEntry()],
-        ),
-      ),
+  testWidgets('不可用时 AI 仍有固定入口，点按不创建会话', (tester) async {
+    await tester.pumpWidget(
+      const GetMaterialApp(home: Index(initialTab: MainTab.calendar)),
     );
-  }
+    await tester.pumpAndSettle();
+    expect(find.byIcon(CupertinoIcons.sparkles), findsNothing);
+    await tester.tap(find.byTooltip('AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前服务器未启用 AI Agent'), findsOneWidget);
+    expect(Get.isRegistered<AgentController>(), isFalse);
+  });
 
-  void signInAndEnableAgent() {
-    final appService = Get.find<AppService>();
-    appService.saveProfile(
+  testWidgets('AI 底栏可进入聊天，切换保留草稿和会话且键盘避让底栏', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final app = Get.find<AppService>();
+    app.saveProfile(
       'https://server.example',
       const LoginResponse(
         accessToken: 'token',
@@ -48,88 +122,57 @@ void main() {
         permissions: {},
       ),
     );
-    appService.applyUserGlobalConfig({
+    app.applyUserGlobalConfig({
       'AI_AGENT_ENABLE': true,
-      'AI_AGENT_HIDE_ENTRY': false,
+      'AI_AGENT_HIDE_ENTRY': true,
     });
-  }
-
-  testWidgets('hides agent floating entry by default', (tester) async {
-    await tester.pumpWidget(buildHarness());
-
-    expect(find.byIcon(CupertinoIcons.sparkles), findsNothing);
-  });
-
-  testWidgets('hides agent floating entry before login even when enabled', (
-    tester,
-  ) async {
-    Get.find<AppService>().applyUserGlobalConfig({
-      'AI_AGENT_ENABLE': true,
-      'AI_AGENT_HIDE_ENTRY': false,
-    });
-
-    await tester.pumpWidget(buildHarness());
-
-    expect(find.byIcon(CupertinoIcons.sparkles), findsNothing);
-  });
-
-  testWidgets('shows agent floating entry when enabled and not hidden', (
-    tester,
-  ) async {
-    signInAndEnableAgent();
-
-    await tester.pumpWidget(buildHarness());
-
-    expect(find.byIcon(CupertinoIcons.sparkles), findsOneWidget);
-  });
-
-  testWidgets('opens agent page and hides floating entry until back', (
-    tester,
-  ) async {
-    signInAndEnableAgent();
-
-    await tester.pumpWidget(buildHarness());
-    await tester.tap(find.byIcon(CupertinoIcons.sparkles));
-    await tester.pumpAndSettle();
-
-    expect(find.text('agent page'), findsOneWidget);
-    expect(find.byIcon(CupertinoIcons.sparkles), findsNothing);
-
-    Get.back<void>();
-    await tester.pump(const Duration(milliseconds: 320));
-
-    expect(find.byIcon(CupertinoIcons.sparkles), findsOneWidget);
-  });
-
-  testWidgets('can drag floating entry', (tester) async {
-    signInAndEnableAgent();
-
-    await tester.pumpWidget(buildHarness());
-    final before = tester.getTopLeft(find.byIcon(CupertinoIcons.sparkles));
-    await tester.drag(
-      find.byIcon(CupertinoIcons.sparkles),
-      const Offset(-520, 40),
+    Get.put(
+      AgentController(
+        repository: _ChatRepository(),
+        localCache: _EmptyChatCache(),
+      ),
+      permanent: true,
     );
-    await tester.pump(const Duration(milliseconds: 320));
-    final after = tester.getTopLeft(find.byIcon(CupertinoIcons.sparkles));
-
-    expect(after.dx, isNot(before.dx));
-    expect(after.dy, isNot(before.dy));
-  });
-
-  testWidgets('opens after dragging floating entry', (tester) async {
-    signInAndEnableAgent();
-
-    await tester.pumpWidget(buildHarness());
-    await tester.drag(
-      find.byIcon(CupertinoIcons.sparkles),
-      const Offset(-520, 40),
+    await tester.pumpWidget(
+      const GetMaterialApp(home: Index(initialTab: MainTab.calendar)),
     );
-    await tester.pump(const Duration(milliseconds: 320));
-    await tester.tap(find.byIcon(CupertinoIcons.sparkles));
     await tester.pumpAndSettle();
+    final ai = find.byTooltip('AI');
+    await tester.tap(ai);
+    await tester.pumpAndSettle();
+    expect(find.text('Agent 对话'), findsOneWidget);
+    expect(find.byTooltip('返回'), findsNothing);
 
-    expect(find.text('agent page'), findsOneWidget);
-    expect(find.byIcon(CupertinoIcons.sparkles), findsNothing);
+    final input = find.byType(TextField);
+    await tester.enterText(input, '草稿内容');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(input).dy, lessThan(tester.getTopLeft(ai).dy));
+    await tester.tap(find.byTooltip('日历'));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.tap(ai);
+    await tester.pumpAndSettle();
+    expect(find.text('草稿内容'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('历史会话'));
+    await tester.pumpAndSettle();
+    expect(find.text('历史会话').hitTestable(), findsOneWidget);
+    await tester.tapAt(const Offset(18, 176));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('发送消息'));
+    await tester.pumpAndSettle();
+    expect(find.text('草稿内容').hitTestable(), findsOneWidget);
+    expect(find.text('这是测试回复').hitTestable(), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byTooltip('日历'));
+    await tester.pumpAndSettle();
+    await tester.tap(ai);
+    await tester.pumpAndSettle();
+    expect(find.text('这是测试回复').hitTestable(), findsOneWidget);
+    expect(
+      (await SharedPreferences.getInstance()).getInt(kIndexLastTabKey),
+      MainTab.ai.preferenceId,
+    );
   });
 }

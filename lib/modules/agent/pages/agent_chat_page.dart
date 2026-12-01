@@ -12,7 +12,10 @@ import 'package:moviepilot_mobile/modules/agent/widgets/agent_session_panel.dart
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 
 class AgentChatPage extends StatefulWidget {
-  const AgentChatPage({super.key});
+  const AgentChatPage({super.key, this.embedded = false, this.bottomInset = 0});
+
+  final bool embedded;
+  final double bottomInset;
 
   @override
   State<AgentChatPage> createState() => _AgentChatPageState();
@@ -26,6 +29,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.embedded) AgentController.register();
     _controller = Get.find<AgentController>();
   }
 
@@ -49,9 +53,30 @@ class _AgentChatPageState extends State<AgentChatPage> {
   @override
   Widget build(BuildContext context) {
     final showSidePanel = MediaQuery.sizeOf(context).width >= 840;
+    final body = showSidePanel
+        ? Row(
+            children: [
+              const SizedBox(width: 312, child: AgentSessionPanel()),
+              VerticalDivider(
+                width: 1,
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+              Expanded(child: _ChatPane(controller: _inputController)),
+            ],
+          )
+        : Stack(
+            children: [
+              _ChatPane(controller: _inputController),
+              _SessionPanelOverlay(
+                visible: _isSessionPanelOpen,
+                onClose: _closeSessionDrawer,
+              ),
+            ],
+          );
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: _AgentAppBar(
+        showBack: !widget.embedded,
         showSessionAction: !showSidePanel,
         onTapSessions: _openSessionDrawer,
         onTapNewSession: () {
@@ -59,26 +84,10 @@ class _AgentChatPageState extends State<AgentChatPage> {
           _controller.startNewSession();
         },
       ),
-      body: showSidePanel
-          ? Row(
-              children: [
-                const SizedBox(width: 312, child: AgentSessionPanel()),
-                VerticalDivider(
-                  width: 1,
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-                Expanded(child: _ChatPane(controller: _inputController)),
-              ],
-            )
-          : Stack(
-              children: [
-                _ChatPane(controller: _inputController),
-                _SessionPanelOverlay(
-                  visible: _isSessionPanelOpen,
-                  onClose: _closeSessionDrawer,
-                ),
-              ],
-            ),
+      body: Padding(
+        padding: EdgeInsets.only(bottom: widget.bottomInset),
+        child: body,
+      ),
     );
   }
 }
@@ -132,11 +141,13 @@ class _SessionPanelOverlay extends StatelessWidget {
 
 class _AgentAppBar extends StatelessWidget implements PreferredSizeWidget {
   const _AgentAppBar({
+    required this.showBack,
     required this.showSessionAction,
     required this.onTapSessions,
     required this.onTapNewSession,
   });
 
+  final bool showBack;
   final bool showSessionAction;
   final VoidCallback onTapSessions;
   final VoidCallback onTapNewSession;
@@ -154,12 +165,15 @@ class _AgentAppBar extends StatelessWidget implements PreferredSizeWidget {
       toolbarHeight: 68,
       backgroundColor: colorScheme.surface,
       surfaceTintColor: Colors.transparent,
-      leading: IconButton(
-        tooltip: '返回',
-        onPressed: Get.back,
-        icon: const Icon(CupertinoIcons.chevron_left),
-      ),
-      titleSpacing: 0,
+      automaticallyImplyLeading: false,
+      leading: showBack
+          ? IconButton(
+              tooltip: '返回',
+              onPressed: Get.back,
+              icon: const Icon(CupertinoIcons.chevron_left),
+            )
+          : null,
+      titleSpacing: showBack ? 0 : 16,
       title: Row(
         children: [
           Container(

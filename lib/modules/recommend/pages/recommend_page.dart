@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:get/get.dart';
-import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
+import 'package:moviepilot_mobile/modules/discover/pages/discover_page.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
+import 'package:moviepilot_mobile/widgets/floating_glass_surface.dart';
 
 import '../controllers/recommend_api_item_ext.dart';
 import '../controllers/recommend_controller.dart';
@@ -21,12 +22,16 @@ class RecommendPage extends StatefulWidget {
     this.feed,
     this.floatingBarInset = 0,
     this.categoryBarWidth,
+    this.nativeGlass = false,
+    this.initialExplore = false,
   });
 
   final ScrollController? scrollController;
   final RecommendFeed? feed;
   final double floatingBarInset;
   final double? categoryBarWidth;
+  final bool nativeGlass;
+  final bool initialExplore;
 
   @override
   State<RecommendPage> createState() => _RecommendPageState();
@@ -46,7 +51,8 @@ class _RecommendPageState extends State<RecommendPage>
   final _pagination = <RecommendFeedTab, _WallPagination>{};
   late final TabController _tabsController;
   late RecommendFeed _feed;
-  RecommendFeedTab _tab = RecommendFeedTab.combined;
+  RecommendFeedTab? _tab;
+  bool _exploreVisited = false;
   bool _visible = false;
 
   ScrollController get _wallController =>
@@ -55,8 +61,13 @@ class _RecommendPageState extends State<RecommendPage>
   @override
   void initState() {
     super.initState();
-    _tabsController = TabController(length: _tabs.length, vsync: this)
-      ..addListener(_selectTab);
+    _tab = widget.initialExplore ? null : RecommendFeedTab.combined;
+    _exploreVisited = widget.initialExplore;
+    _tabsController = TabController(
+      length: _tabs.length + 1,
+      initialIndex: widget.initialExplore ? 0 : 1,
+      vsync: this,
+    )..addListener(_selectTab);
     _feed = widget.feed ?? Get.find<RecommendController>().feed;
   }
 
@@ -89,14 +100,15 @@ class _RecommendPageState extends State<RecommendPage>
     super.dispose();
   }
 
-  void _activateTab(RecommendFeedTab tab) {
-    if (_pagination.containsKey(tab)) return;
+  void _activateTab(RecommendFeedTab? tab) {
+    if (tab == null || _pagination.containsKey(tab)) return;
     _pagination[tab] = _WallPagination();
     unawaited(_feed.ensureLoaded(tab));
   }
 
   void _selectTab() {
-    final tab = _tabs[_tabsController.index];
+    final index = _tabsController.index;
+    final tab = index == 0 ? null : _tabs[index - 1];
     if (tab == _tab) return;
     if (_wallController.hasClients) {
       final position = _wallController.position;
@@ -105,7 +117,10 @@ class _RecommendPageState extends State<RecommendPage>
       _wallStorage.writeState(position.context.storageContext, position.pixels);
     }
     _pagination[_tab]?.approachingEnd = false;
-    setState(() => _tab = tab);
+    setState(() {
+      _tab = tab;
+      if (tab == null) _exploreVisited = true;
+    });
     if (_visible) _activateTab(tab);
   }
 
@@ -220,6 +235,14 @@ class _RecommendPageState extends State<RecommendPage>
                 builder: (context, _) => TabBarView(
                   controller: _tabsController,
                   children: [
+                    if (_exploreVisited)
+                      DiscoverPage(
+                        key: const PageStorageKey('recommend-explore'),
+                        scrollController: _tab == null ? _wallController : null,
+                        bottomInset: wallInset + 12,
+                      )
+                    else
+                      const SizedBox.shrink(),
                     for (final tab in _tabs)
                       _pagination.containsKey(tab)
                           ? _buildWall(context, tab, wallInset)
@@ -263,16 +286,6 @@ class _RecommendPageState extends State<RecommendPage>
     final colors = Theme.of(context).colorScheme;
     const radius = 32.0;
     const rounded = BorderRadius.all(Radius.circular(radius));
-    final track = DecoratedBox(
-      decoration: BoxDecoration(
-        color: ios
-            ? colors.surface.withValues(alpha: 0.82)
-            : colors.surfaceContainerHigh,
-        borderRadius: rounded,
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.6)),
-      ),
-      child: const SizedBox.expand(),
-    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final longestLabel = _tabs
@@ -292,15 +305,12 @@ class _RecommendPageState extends State<RecommendPage>
               left: 0,
               right: 0,
               height: barHeight,
-              child: ios
-                  ? ClipRRect(
+              child: widget.nativeGlass
+                  ? const NativeGlassSurface()
+                  : const FloatingGlassSurface(
                       borderRadius: rounded,
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                        child: track,
-                      ),
-                    )
-                  : track,
+                      child: SizedBox.expand(),
+                    ),
             ),
             Material(
               type: MaterialType.transparency,
@@ -327,10 +337,7 @@ class _RecommendPageState extends State<RecommendPage>
                 indicator: BoxDecoration(
                   color: ios
                       ? colors.onSurface.withValues(alpha: 0.09)
-                      : Color.alphaBlend(
-                          colors.primary.withValues(alpha: 0.2),
-                          colors.surfaceContainerHigh,
-                        ),
+                      : colors.primary.withValues(alpha: 0.12),
                   borderRadius: rounded,
                 ),
                 indicatorPadding: EdgeInsets.symmetric(
@@ -339,6 +346,16 @@ class _RecommendPageState extends State<RecommendPage>
                 indicatorSize: TabBarIndicatorSize.tab,
                 splashBorderRadius: rounded,
                 tabs: [
+                  Tab(
+                    height: hitHeight,
+                    child: SizedBox(
+                      width: ios ? 44 : kMinInteractiveDimension,
+                      child: const Tooltip(
+                        message: '探索',
+                        child: Icon(Icons.explore_outlined, size: 22),
+                      ),
+                    ),
+                  ),
                   for (final tab in _tabs)
                     Tab(
                       height: hitHeight,
@@ -445,16 +462,9 @@ class _RecommendPageState extends State<RecommendPage>
                       itemCount: items.length,
                       itemBuilder: (context, index) {
                         final item = items[index];
-                        final mediaKey = item.mediaKey;
-                        if (tab == _tab && _visible && mediaKey.isNotEmpty) {
-                          Get.find<SubscribeService>().prefetchSubscribeStatus(
-                            mediaKey,
-                            season: item.season,
-                            title: item.title,
-                          );
-                        }
                         return RecommendItemCard(
                           item: item,
+                          showPosterStatus: tab == _tab && _visible,
                           cardHeight: cardHeight,
                           cardRadius: 14,
                           onTap: () => _openDetail(item),

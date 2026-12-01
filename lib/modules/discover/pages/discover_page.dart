@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:moviepilot_mobile/modules/recommend/widgets/poster_status_title.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -14,9 +15,14 @@ import 'package:moviepilot_mobile/utils/toast_util.dart';
 import 'package:moviepilot_mobile/widgets/cached_image.dart';
 
 class DiscoverPage extends GetView<DiscoverController> {
-  const DiscoverPage({super.key, this.scrollController});
+  const DiscoverPage({
+    super.key,
+    this.scrollController,
+    this.bottomInset = 110,
+  });
 
   final ScrollController? scrollController;
+  final double bottomInset;
 
   static const double _gridHPadding = 16;
   static const double _gridCrossSpacing = 12;
@@ -50,6 +56,7 @@ class DiscoverPage extends GetView<DiscoverController> {
               ColoredBox(color: palette.pageBackground),
             CustomScrollView(
               controller: scrollController,
+              primary: false,
               physics: const BouncingScrollPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               ),
@@ -180,11 +187,11 @@ class DiscoverPage extends GetView<DiscoverController> {
 
     if (items.isEmpty && isLoading) {
       return SliverPadding(
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           _gridHPadding,
           0,
           _gridHPadding,
-          110,
+          bottomInset,
         ),
         sliver: SliverGrid(
           gridDelegate: metrics.delegate,
@@ -199,11 +206,11 @@ class DiscoverPage extends GetView<DiscoverController> {
     if (items.isEmpty) {
       return SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             _gridHPadding,
             8,
             _gridHPadding,
-            110,
+            bottomInset,
           ),
           child: _EmptyState(
             message: errorText ?? '当前条件没有匹配作品',
@@ -214,7 +221,7 @@ class DiscoverPage extends GetView<DiscoverController> {
     }
 
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(_gridHPadding, 0, _gridHPadding, 110),
+      padding: EdgeInsets.fromLTRB(_gridHPadding, 0, _gridHPadding, bottomInset),
       sliver: SliverGrid(
         gridDelegate: metrics.delegate,
         delegate: SliverChildBuilderDelegate(
@@ -399,16 +406,19 @@ class _PosterCardState extends State<_PosterCard> {
               SizedBox(
                 height: 34,
                 width: double.infinity,
-                child: Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.titleText,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    height: 1.28,
-                    letterSpacing: -0.1,
+                child: PosterStatusTitle(
+                  item: widget.item,
+                  title: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.titleText,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.28,
+                      letterSpacing: -0.1,
+                    ),
                   ),
                 ),
               ),

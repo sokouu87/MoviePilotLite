@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:moviepilot_mobile/modules/recommend/widgets/poster_status_title.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/recommend/widgets/recommend_item_base_card.dart';
@@ -16,6 +17,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
     this.cardWidth = 150,
     this.cardHeight,
     this.inLibrary = false,
+    this.showPosterStatus = false,
   }) : isPlaceholder = false;
 
   const RecommendItemCard.placeholder({
@@ -27,7 +29,8 @@ class RecommendItemCard extends GetView<SubscribeService> {
   }) : item = null,
        isPlaceholder = true,
        onTap = null,
-       inLibrary = false;
+       inLibrary = false,
+       showPosterStatus = false;
 
   final bool compact;
   final double cardRadius;
@@ -37,6 +40,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
   final double cardWidth;
   final double? cardHeight;
   final bool inLibrary;
+  final bool showPosterStatus;
 
   static const double _defaultAspectRatio = 200 / 150;
 
@@ -128,6 +132,16 @@ class RecommendItemCard extends GetView<SubscribeService> {
     String? overview,
     bool inLibrary = false,
   }) {
+    final titleText = Text(
+      title,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        color: Colors.white,
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
     return Container(
       // height: 40,
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
@@ -145,30 +159,22 @@ class RecommendItemCard extends GetView<SubscribeService> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              if (inLibrary) ...[
-                const Icon(
-                  Icons.check_circle_rounded,
-                  size: 14,
-                  color: Color(0xFF81C784),
-                ),
-                const SizedBox(width: 4),
-              ],
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+          if (showPosterStatus)
+            PosterStatusTitle(item: item!, title: titleText)
+          else
+            Row(
+              children: [
+                if (inLibrary) ...[
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    size: 14,
+                    color: Color(0xFF81C784),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
+                  const SizedBox(width: 4),
+                ],
+                Expanded(child: titleText),
+              ],
+            ),
           if ((year ?? '').isNotEmpty) ...[
             const SizedBox(height: 3),
             Text(

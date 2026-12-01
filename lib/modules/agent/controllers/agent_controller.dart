@@ -11,6 +11,14 @@ import 'package:moviepilot_mobile/services/app_service.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 
 class AgentController extends GetxController {
+  static void register() {
+    if (Get.isRegistered<AgentController>()) return;
+    if (!Get.isRegistered<AgentRepository>()) {
+      Get.lazyPut(() => AgentRepository(), fenix: true);
+    }
+    Get.put(AgentController(), permanent: true);
+  }
+
   AgentController({
     AgentRepositoryContract? repository,
     AgentLocalCache? localCache,

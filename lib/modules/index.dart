@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_floating_bottom_bar/flutter_floating_bottom_bar.dart';
 import 'package:get/get.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
+import 'package:moviepilot_mobile/modules/agent/pages/agent_chat_page.dart';
 import 'package:moviepilot_mobile/modules/dashboard/controllers/dashboard_controller.dart';
 import 'package:moviepilot_mobile/modules/dashboard/pages/dashboard_page.dart';
 import 'package:moviepilot_mobile/modules/discover/controllers/discover_controller.dart';
-import 'package:moviepilot_mobile/modules/discover/pages/discover_page.dart';
 import 'package:moviepilot_mobile/modules/main_tab.dart';
 import 'package:moviepilot_mobile/modules/multifunction/controllers/multifunction_controller.dart';
 import 'package:moviepilot_mobile/modules/multifunction/pages/multifunction_page.dart';
@@ -22,6 +22,7 @@ import 'package:moviepilot_mobile/services/ios_widget_navigation_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:moviepilot_mobile/utils/prefs_keys.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
+import 'package:moviepilot_mobile/widgets/floating_glass_surface.dart';
 
 class Index extends StatefulWidget {
   const Index({
@@ -54,6 +55,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
   late final List<ScrollController> _tabScrollControllers;
   MainTab _selectedTab = MainTab.dashboard;
   bool _initialIndexApplied = false;
+  bool _openExploreInitially = false;
   bool _restoreSuppressed = false;
   ScrollController? _activeScrollController;
   late final Future<bool> _supportsNativeGlassNavBar;
@@ -63,7 +65,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
   final Set<MainTab> _builtTabs = {};
 
   List<NativeGlassNavBarItem> get _nativeTabs => [
-    for (final tab in MainTab.values)
+    for (final tab in MainTab.navigationTabs)
       NativeGlassNavBarItem(
         label: tab.label,
         symbol: tab.symbol,
@@ -78,7 +80,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
     _calendarDay = _scheduleNextMidnight();
     _supportsNativeGlassNavBar = LiquidGlassHelper.isLiquidGlassSupported();
     _tabScrollControllers = List.generate(
-      MainTab.values.length,
+      MainTab.navigationTabs.length,
       (_) => ScrollController(),
     );
     _applyInitialIndex();
@@ -156,7 +158,8 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       _ => null,
     };
     if (tab != null) {
-      _selectedTab = tab;
+      _selectedTab = tab == MainTab.discover ? MainTab.recommend : tab;
+      _openExploreInitially = tab == MainTab.discover;
       _initialIndexApplied = true;
     }
   }
@@ -167,11 +170,14 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       final stored = MainTab.fromPreference(prefs.getInt(kIndexLastTabKey));
       if (stored == null) return;
       if (_restoreSuppressed) return;
-      final allowed = _coerceAllowedTab(stored);
+      final target = stored == MainTab.discover ? MainTab.recommend : stored;
+      final allowed = _coerceAllowedTab(target);
       if (allowed == _selectedTab) return;
       if (!mounted) return;
       setState(() {
         _selectedTab = allowed;
+        _openExploreInitially =
+            stored == MainTab.discover && allowed == MainTab.recommend;
       });
     } catch (_) {
       // ignore restore failures
@@ -241,6 +247,9 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       if (_selectedTab == MainTab.search) {
         Get.find<SearchIndexController>().focusNode.unfocus();
       }
+      if (_selectedTab == MainTab.ai) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
       setState(() => _selectedTab = tab);
       _persistSelectedTab(tab);
     }
@@ -259,7 +268,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
 
   void _onTabTap(int index) {
     final before = _selectedTab;
-    final target = MainTab.values[index];
+    final target = MainTab.navigationTabs[index];
     _handleTabTap(target);
     if (before == _selectedTab && target != before) {
       setState(() {});
@@ -269,6 +278,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
   Widget _buildTabBody(
     MainTab activeTab, {
     bool floatingBar = false,
+    bool nativeGlass = false,
     double? bottomBarWidth,
   }) {
     _activeScrollController = _tabScrollControllers[activeTab.index];
@@ -277,15 +287,20 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       key: _tabBodyKey,
       index: activeTab.index,
       children: [
-        for (final tab in MainTab.values)
+        for (final tab in MainTab.navigationTabs)
           _builtTabs.contains(tab)
-              ? _buildTabPage(tab, floatingBar, bottomBarWidth)
+              ? _buildTabPage(tab, floatingBar, nativeGlass, bottomBarWidth)
               : const SizedBox.shrink(),
       ],
     );
   }
 
-  Widget _buildTabPage(MainTab tab, bool floatingBar, double? bottomBarWidth) {
+  Widget _buildTabPage(
+    MainTab tab,
+    bool floatingBar,
+    bool nativeGlass,
+    double? bottomBarWidth,
+  ) {
     final scrollController = _tabScrollControllers[tab.index];
     final floatingBarInset = floatingBar
         ? _floatingBarHeight + _floatingBarOffset
@@ -298,9 +313,22 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
           scrollController: scrollController,
           floatingBarInset: floatingBarInset,
           categoryBarWidth: bottomBarWidth,
+          nativeGlass: nativeGlass,
+          initialExplore: _openExploreInitially,
         );
+      case MainTab.ai:
+        return Obx(() {
+          if (!_appService.aiAgentEnabled.value ||
+              !_appService.hasLoggedInSession ||
+              _appService.agentCacheScopeKey.value.isEmpty) {
+            return const Scaffold(
+              body: Center(child: Text('当前服务器未启用 AI Agent')),
+            );
+          }
+          return AgentChatPage(embedded: true, bottomInset: floatingBarInset);
+        });
       case MainTab.discover:
-        return DiscoverPage(scrollController: scrollController);
+        throw StateError('探索在推荐页中打开');
       case MainTab.calendar:
         return MultifunctionPage(
           scrollController: scrollController,
@@ -312,8 +340,6 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
   }
 
   Widget _buildFloatingBottomBar(Widget body, double barWidth) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return BottomBar(
       body: body,
       showIcon: false,
@@ -325,38 +351,35 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
         fit: StackFit.expand,
       ),
       scrollBehavior: const BottomBarScrollBehavior(hideOnScroll: false),
-      theme: BottomBarThemeData(
+      theme: const BottomBarThemeData(
         barDecoration: BoxDecoration(
-          color: colorScheme.surface.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.42),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: colorScheme.shadow.withValues(alpha: 0.16),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
-            ),
-          ],
+          borderRadius: BorderRadius.all(Radius.circular(28)),
         ),
       ),
       child: SizedBox(
         height: _floatingBarHeight,
-        child: Row(
-          children: [
-            for (final tab in MainTab.values)
-              Expanded(
-                child: _FloatingTabItem(
-                  label: tab.label,
-                  icon: tab.icon,
-                  selectedIcon: tab.selectedIcon,
-                  calendarDay: tab == MainTab.calendar ? _calendarDay : null,
-                  selected: _selectedTab == tab,
-                  onTap: () => _onTabTap(tab.index),
-                ),
-              ),
-          ],
+        child: FloatingGlassSurface(
+          borderRadius: BorderRadius.circular(28),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Row(
+              children: [
+                for (final tab in MainTab.navigationTabs)
+                  Expanded(
+                    child: _FloatingTabItem(
+                      label: tab.label,
+                      icon: tab.icon,
+                      selectedIcon: tab.selectedIcon,
+                      calendarDay: tab == MainTab.calendar
+                          ? _calendarDay
+                          : null,
+                      selected: _selectedTab == tab,
+                      onTap: () => _onTabTap(tab.index),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -394,12 +417,15 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
               MediaQuery.sizeOf(context).width -
               MediaQuery.paddingOf(context).horizontal;
           final bottomBarWidth = useNativeGlass
-              ? (availableWidth - 2 * _nativeGlassBarSideMargin)
-                    .clamp(0.0, double.infinity)
+              ? (availableWidth - 2 * _nativeGlassBarSideMargin).clamp(
+                  0.0,
+                  double.infinity,
+                )
               : (availableWidth - 2 * _floatingBarOffset).clamp(0.0, 460.0);
           final tabBody = _buildTabBody(
             allowedTab,
             floatingBar: !useNativeGlass && !hideNav,
+            nativeGlass: useNativeGlass,
             bottomBarWidth: hideNav ? null : bottomBarWidth,
           );
           return Scaffold(
@@ -448,7 +474,11 @@ class _FloatingTabItem extends StatelessWidget {
         ? colorScheme.primary
         : colorScheme.onSurfaceVariant.withValues(alpha: 0.72);
 
-    final glyph = Icon(selected ? selectedIcon : icon, color: color, size: 24);
+    final glyph = Icon(
+      selected && calendarDay == null ? selectedIcon : icon,
+      color: color,
+      size: 24,
+    );
     return Semantics(
       button: true,
       selected: selected,
@@ -481,7 +511,7 @@ class _FloatingTabItem extends StatelessWidget {
                             children: [
                               glyph,
                               Positioned(
-                                top: 9,
+                                top: 12,
                                 left: 2,
                                 right: 2,
                                 child: Text(

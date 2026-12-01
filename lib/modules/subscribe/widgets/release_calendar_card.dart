@@ -193,7 +193,8 @@ class _ReleaseCalendarCardState extends State<ReleaseCalendarCard> {
             overflow: TextOverflow.ellipsis,
             style: subtitle,
           ),
-        if (item.airTime.isNotEmpty || platform.isNotEmpty)
+        // 网格海报在异步补齐播出平台时保持高度，避免上方卡片把「今天」挤离顶栏。
+        if (widget.grid || item.airTime.isNotEmpty || platform.isNotEmpty)
           Text(
             [
               if (item.airTime.isNotEmpty) item.airTime,
