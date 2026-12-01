@@ -260,13 +260,7 @@ class _RecommendPageState extends State<RecommendPage>
               child: Center(
                 child: SizedBox(
                   width: widget.categoryBarWidth ?? 540,
-                  child: _buildTabBar(
-                    context,
-                    ios,
-                    fontSize,
-                    hitHeight,
-                    barHeight,
-                  ),
+                  child: _buildTabBar(context, ios, hitHeight, barHeight),
                 ),
               ),
             ),
@@ -279,101 +273,81 @@ class _RecommendPageState extends State<RecommendPage>
   Widget _buildTabBar(
     BuildContext context,
     bool ios,
-    double fontSize,
     double hitHeight,
     double barHeight,
   ) {
     final colors = Theme.of(context).colorScheme;
     const radius = 32.0;
     const rounded = BorderRadius.all(Radius.circular(radius));
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final longestLabel = _tabs
-            .map((tab) => tab.label.length)
-            .reduce(math.max);
-        final tabWidth = math.max(
-          (constraints.maxWidth - 4) / _tabs.length,
-          math.max(
-            ios ? 44.0 : kMinInteractiveDimension,
-            longestLabel * fontSize + 12,
-          ),
-        );
-        return Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned(
-              left: 0,
-              right: 0,
-              height: barHeight,
-              child: widget.nativeGlass
-                  ? const NativeGlassSurface()
-                  : const FloatingGlassSurface(
-                      borderRadius: rounded,
-                      child: SizedBox.expand(),
-                    ),
-            ),
-            Material(
-              type: MaterialType.transparency,
-              child: TabBar(
-                controller: _tabsController,
-                isScrollable: true,
-                tabAlignment: TabAlignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                labelPadding: EdgeInsets.zero,
-                dividerHeight: 0,
-                dividerColor: Colors.transparent,
-                labelColor: colors.onSurface,
-                unselectedLabelColor: ios
-                    ? colors.onSurface
-                    : colors.onSurfaceVariant,
-                labelStyle: const TextStyle(
-                  fontSize: _tabFontSize,
-                  fontWeight: FontWeight.w700,
-                ),
-                unselectedLabelStyle: const TextStyle(
-                  fontSize: _tabFontSize,
-                  fontWeight: FontWeight.w500,
-                ),
-                indicator: BoxDecoration(
-                  color: ios
-                      ? colors.onSurface.withValues(alpha: 0.09)
-                      : colors.primary.withValues(alpha: 0.12),
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          height: barHeight,
+          child: widget.nativeGlass
+              ? const NativeGlassSurface()
+              : const FloatingGlassSurface(
                   borderRadius: rounded,
+                  child: SizedBox.expand(),
                 ),
-                indicatorPadding: EdgeInsets.symmetric(
-                  vertical: (hitHeight - barHeight) / 2 + 2,
+        ),
+        Material(
+          type: MaterialType.transparency,
+          child: TabBar(
+            controller: _tabsController,
+            tabAlignment: TabAlignment.fill,
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            labelPadding: EdgeInsets.zero,
+            dividerHeight: 0,
+            dividerColor: Colors.transparent,
+            labelColor: colors.onSurface,
+            unselectedLabelColor: ios
+                ? colors.onSurface
+                : colors.onSurfaceVariant,
+            labelStyle: const TextStyle(
+              fontSize: _tabFontSize,
+              fontWeight: FontWeight.w700,
+            ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: _tabFontSize,
+              fontWeight: FontWeight.w500,
+            ),
+            indicator: BoxDecoration(
+              color: ios
+                  ? colors.onSurface.withValues(alpha: 0.09)
+                  : colors.primary.withValues(alpha: 0.12),
+              borderRadius: rounded,
+            ),
+            indicatorPadding: EdgeInsets.symmetric(
+              vertical: (hitHeight - barHeight) / 2 + 2,
+            ),
+            indicatorSize: TabBarIndicatorSize.tab,
+            splashBorderRadius: rounded,
+            tabs: [
+              Tab(
+                height: hitHeight,
+                child: const Tooltip(
+                  message: '探索',
+                  child: Icon(Icons.explore_outlined, size: 22),
                 ),
-                indicatorSize: TabBarIndicatorSize.tab,
-                splashBorderRadius: rounded,
-                tabs: [
-                  Tab(
-                    height: hitHeight,
-                    child: SizedBox(
-                      width: ios ? 44 : kMinInteractiveDimension,
-                      child: const Tooltip(
-                        message: '探索',
-                        child: Icon(Icons.explore_outlined, size: 22),
-                      ),
+              ),
+              for (final tab in _tabs)
+                Tab(
+                  height: hitHeight,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(tab.label, maxLines: 1),
                     ),
                   ),
-                  for (final tab in _tabs)
-                    Tab(
-                      height: hitHeight,
-                      child: SizedBox(
-                        width: tabWidth,
-                        child: Text(
-                          tab.label,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

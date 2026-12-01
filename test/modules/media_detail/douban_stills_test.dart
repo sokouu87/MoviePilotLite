@@ -486,6 +486,68 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  testWidgets('提示短暂覆盖剧照、渐隐且翻页不重播，手势能穿透提示', (tester) async {
+    for (var i = 1; i <= 3; i++) {
+      await seedImage(still(i), full: false);
+      await seedImage(still(i), full: true);
+    }
+    await tester.pumpWidget(
+      app(
+        (s, r) async => DoubanStillsPage([still(1), still(2), still(3)], null),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('查看第 1 张剧照'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    const message = '横滑图片翻页 · 从边缘滑动退出';
+    final hint = find.text(message);
+    final page = find.byType(PageView);
+    final viewer = find.byType(InteractiveViewer);
+
+    expect(tester.getRect(page).contains(tester.getCenter(hint)), isTrue);
+    expect(find.bySemanticsLabel(message), findsOneWidget);
+    await tester.dragFrom(tester.getCenter(hint), const Offset(-160, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('剧照 · 2'), findsOneWidget);
+    final before = tester.getRect(viewer.first);
+    final image = find.descendant(
+      of: viewer.first,
+      matching: find.byType(RawImage),
+    );
+    final imageBefore = tester.getRect(image.first);
+    await tester.pump(const Duration(milliseconds: 1850));
+    expect(hint, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 100));
+    final opacity = tester
+        .widget<FadeTransition>(
+          find.ancestor(of: hint, matching: find.byType(FadeTransition)).first,
+        )
+        .opacity
+        .value;
+    expect(opacity, greaterThan(0));
+    expect(opacity, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 101));
+    expect(hint, findsNothing);
+    expect(find.bySemanticsLabel(message), findsNothing);
+    expect(tester.getRect(viewer.first), before);
+    expect(tester.getRect(image.first), imageBefore);
+    await tester.drag(page, const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('剧照 · 3'), findsOneWidget);
+    expect(hint, findsNothing);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('查看第 1 张剧照'));
+    await tester.pumpAndSettle();
+    expect(hint, findsOneWidget);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('相册缩略图续页并定位大图', (tester) async {
     final starts = <int>[];
     for (var i = 1; i <= 7; i++) {

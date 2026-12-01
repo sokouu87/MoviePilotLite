@@ -1009,20 +1009,73 @@ void main() {
     expect(retry, findsNothing);
   });
 
-  testWidgets('窄屏双倍文字仍可滑到动漫和国产剧标签', (tester) async {
-    await _mount(tester, width: 320, textScale: 2);
+  for (final textScale in [1.0, 1.5, 2.0]) {
+    testWidgets('字号倍率 $textScale 下六个入口全宽可见、可点且对齐底栏', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 844);
+      addTearDown(tester.view.reset);
+      final feed = RecommendFeed(loadPage: _stablePage, now: DateTime.now);
+      addTearDown(feed.dispose);
+      Get.put<IosWidgetNavigationService>(IosWidgetNavigationService());
+      Get.put<RecommendController>(_FixedRecommendations(feed));
+      Get.put<DiscoverController>(_FixedDiscover());
+      await tester.pumpWidget(
+        GetMaterialApp(
+          theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.android),
+          home: const Index(initialTab: MainTab.recommend),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.drag(find.byType(TabBar), const Offset(-300, 0));
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel(RegExp('国产')), findsWidgets);
-    await tester.tap(_category('国产').hitTestable());
-    await tester.pumpAndSettle();
-    expect(find.text('doubanDomestic 1-1'), findsOneWidget);
-
-    expect(find.bySemanticsLabel(RegExp('动漫')), findsWidgets);
-    await tester.tap(_category('动漫').hitTestable());
-    await tester.pumpAndSettle();
-    expect(find.text('doubanAnimation 1-1'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      final bar = find.byType(TabBar);
+      final nav = find
+          .ancestor(of: find.byTooltip('推荐'), matching: find.byType(Row))
+          .first;
+      final labels = [
+        find.byIcon(Icons.explore_outlined),
+        for (final label in ['综合', '电影', '电视剧', '动漫', '国产']) _category(label),
+      ];
+      final tabs = find.descendant(of: bar, matching: find.byType(Tab));
+      for (final width in [320.0, 375.0, 390.0, 640.0]) {
+        tester.view.physicalSize = Size(width, 844);
+        await tester.pumpAndSettle();
+        final barRect = tester.getRect(bar);
+        final navRect = tester.getRect(nav);
+        final tabBar = tester.widget<TabBar>(bar);
+        expect(tabBar.isScrollable, isFalse);
+        expect(barRect.left, closeTo(navRect.left, 0.01), reason: '宽度 $width');
+        expect(
+          barRect.right,
+          closeTo(navRect.right, 0.01),
+          reason: '宽度 $width',
+        );
+        for (final (index, label) in labels.indexed) {
+          final labelRect = tester.getRect(label);
+          final slot = tester.getRect(tabs.at(index));
+          expect(slot.height, greaterThanOrEqualTo(51));
+          expect(labelRect.width, greaterThan(0));
+          expect(labelRect.left, greaterThanOrEqualTo(slot.left - 0.01));
+          expect(labelRect.right, lessThanOrEqualTo(slot.right + 0.01));
+          expect(labelRect.left, greaterThanOrEqualTo(barRect.left));
+          expect(labelRect.right, lessThanOrEqualTo(barRect.right));
+          expect(label.hitTestable(), findsOneWidget);
+          await tester.tap(label);
+          await tester.pumpAndSettle();
+          expect(tabBar.controller?.index, index, reason: '宽度 $width');
+        }
+        expect(find.text('doubanDomestic 1-1'), findsOneWidget);
+        await tester.drag(find.byType(TabBarView), Offset(width * 0.8, 0));
+        await tester.pumpAndSettle();
+        expect(tabBar.controller?.index, RecommendFeedTab.animation.index + 1);
+        expect(find.text('doubanAnimation 1-1'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

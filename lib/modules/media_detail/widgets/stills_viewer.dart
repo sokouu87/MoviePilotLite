@@ -21,9 +21,14 @@ class _StillsViewerState extends State<_StillsViewer> {
       .indexWhere((p) => p.id == widget.initialPhoto.id)
       .clamp(0, _photos.length);
   late final _pages = PageController(initialPage: _index);
+  late final Timer _hintTimer;
+  bool _showHint = true;
   @override
   void initState() {
     super.initState();
+    _hintTimer = Timer(const Duration(milliseconds: 2500), () {
+      setState(() => _showHint = false);
+    });
     widget.album.addListener(_update);
     _loadNearEnd();
   }
@@ -158,6 +163,7 @@ class _StillsViewerState extends State<_StillsViewer> {
 
   @override
   void dispose() {
+    _hintTimer.cancel();
     widget.album.removeListener(_update);
     _pages.dispose();
     super.dispose();
@@ -196,19 +202,6 @@ class _StillsViewerState extends State<_StillsViewer> {
             ),
         ],
       ),
-      bottomNavigationBar: _photos.isEmpty
-          ? null
-          : const SafeArea(
-              top: false,
-              child: Padding(
-                padding: EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  '横滑图片翻页 · 从边缘滑动退出',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ),
-            ),
       body: SafeArea(
         top: false,
         child: _photos.isEmpty
@@ -218,65 +211,107 @@ class _StillsViewerState extends State<_StillsViewer> {
                   child: Text(widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照'),
                 ),
               )
-            : PageView.builder(
-                controller: _pages,
-                itemCount: _photos.length,
-                physics: const NeverScrollableScrollPhysics(),
-                onPageChanged: (index) {
-                  if (index >= _photos.length) return;
-                  setState(() {
-                    _index = index;
-                  });
-                  _loadNearEnd();
-                },
-                itemBuilder: (context, i) {
-                  final p = _photos[i];
-                  final fallback = Center(
-                    child: TextButton(
-                      onPressed: widget.openDouban ?? widget.album.retry,
-                      child: Text(
-                        widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照',
-                      ),
-                    ),
-                  );
-                  return _ZoomableStill(
-                    key: ValueKey(p.id),
-                    onSwipe: (delta, onPhoto) {
-                      if (i != _index) return;
-                      final horizontal = delta.dx.abs() > delta.dy.abs() * 1.6;
-                      final target = i + (delta.dx < 0 ? 1 : -1);
-                      if (onPhoto &&
-                          horizontal &&
-                          target >= 0 &&
-                          target < _photos.length) {
-                        _pages.animateToPage(
-                          target,
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOut,
-                        );
-                      } else {
-                        Navigator.of(context).pop();
-                      }
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  PageView.builder(
+                    controller: _pages,
+                    itemCount: _photos.length,
+                    physics: const NeverScrollableScrollPhysics(),
+                    onPageChanged: (index) {
+                      if (index >= _photos.length) return;
+                      setState(() {
+                        _index = index;
+                      });
+                      _loadNearEnd();
                     },
-                    child: _image(
-                      p,
-                      source: widget.album.source,
-                      scope: widget.imageScope,
-                      full: true,
-                      onError: () => scheduleMicrotask(
-                        () => widget.album.refreshIfExpired(p),
-                      ),
-                      fallback: _image(
-                        p,
-                        source: widget.album.source,
-                        scope: widget.imageScope,
-                        full: false,
-                        contain: true,
-                        fallback: fallback,
+                    itemBuilder: (context, i) {
+                      final p = _photos[i];
+                      final fallback = Center(
+                        child: TextButton(
+                          onPressed: widget.openDouban ?? widget.album.retry,
+                          child: Text(
+                            widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照',
+                          ),
+                        ),
+                      );
+                      return _ZoomableStill(
+                        key: ValueKey(p.id),
+                        onSwipe: (delta, onPhoto) {
+                          if (i != _index) return;
+                          final horizontal =
+                              delta.dx.abs() > delta.dy.abs() * 1.6;
+                          final target = i + (delta.dx < 0 ? 1 : -1);
+                          if (onPhoto &&
+                              horizontal &&
+                              target >= 0 &&
+                              target < _photos.length) {
+                            _pages.animateToPage(
+                              target,
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOut,
+                            );
+                          } else {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                        child: _image(
+                          p,
+                          source: widget.album.source,
+                          scope: widget.imageScope,
+                          full: true,
+                          onError: () => scheduleMicrotask(
+                            () => widget.album.refreshIfExpired(p),
+                          ),
+                          fallback: _image(
+                            p,
+                            source: widget.album.source,
+                            scope: widget.imageScope,
+                            full: false,
+                            contain: true,
+                            fallback: fallback,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 8,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          child: _showHint
+                              ? const DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.all(
+                                      Radius.circular(12),
+                                    ),
+                                  ),
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      '横滑图片翻页 · 从边缘滑动退出',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        ),
                       ),
                     ),
-                  );
-                },
+                  ),
+                ],
               ),
       ),
     );
