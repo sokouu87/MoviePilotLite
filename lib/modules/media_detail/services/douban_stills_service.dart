@@ -11,11 +11,9 @@ const stillsListCacheDuration = Duration(minutes: 5);
 final _positiveId = RegExp(r'^[1-9]\d{0,19}$');
 final _tmdbFile = RegExp(r'^[a-zA-Z0-9_-]{1,128}\.(?:jpe?g|png|webp)$');
 
-enum StillSource { douban, tmdb }
-
 bool validStillsSubject(String? id) => id != null && _positiveId.hasMatch(id);
 
-String? _photoUrl(dynamic raw, StillSource source) {
+String? _photoUrl(dynamic raw) {
   if (raw is! String || raw.length > 4096) return null;
   final uri = Uri.tryParse(raw);
   if (uri == null ||
@@ -24,13 +22,9 @@ String? _photoUrl(dynamic raw, StillSource source) {
       (uri.hasPort && uri.port != 443)) {
     return null;
   }
-  if (source == StillSource.tmdb) {
-    if (uri.host != 'image.tmdb.org' ||
-        !uri.path.startsWith('/t/p/') ||
-        !_tmdbFile.hasMatch(uri.pathSegments.last)) {
-      return null;
-    }
-  } else if (!uri.host.endsWith('.doubanio.com')) {
+  if (uri.host != 'image.tmdb.org' ||
+      !uri.path.startsWith('/t/p/') ||
+      !_tmdbFile.hasMatch(uri.pathSegments.last)) {
     return null;
   }
   return raw;
@@ -44,7 +38,7 @@ typedef DoubanStill = ({String id, String thumb, String large});
   required String? baseUrl,
   required String? cookie,
 }) {
-  if (_photoUrl(url, StillSource.tmdb) == null ||
+  if (_photoUrl(url) == null ||
       baseUrl == null ||
       cookie == null ||
       cookie.isEmpty) {
@@ -86,7 +80,6 @@ class DoubanStillsPage {
     dynamic payload,
     int start, {
     bool cached = false,
-    StillSource source = StillSource.douban,
   }) {
     if (payload is! Map ||
         payload['photos'] is! List ||
@@ -97,13 +90,14 @@ class DoubanStillsPage {
     final photos = <DoubanStill>[];
     for (final row in rows.whereType<Map>()) {
       final id = row['id']?.toString();
-      final thumb = _photoUrl(row['thumb'], source);
-      final large = _photoUrl(row['large'], source);
-      final validId = source == StillSource.douban
-          ? validStillsSubject(id)
-          : id != null && _tmdbFile.hasMatch(id);
-      if (!validId || (thumb == null && large == null)) continue;
-      photos.add((id: id!, thumb: thumb ?? large!, large: large ?? thumb!));
+      final thumb = _photoUrl(row['thumb']);
+      final large = _photoUrl(row['large']);
+      if (id == null ||
+          !_tmdbFile.hasMatch(id) ||
+          (thumb == null && large == null)) {
+        continue;
+      }
+      photos.add((id: id, thumb: thumb ?? large!, large: large ?? thumb!));
     }
     final next = payload['next_start'] ?? start + rows.length;
     return DoubanStillsPage(
@@ -114,13 +108,12 @@ class DoubanStillsPage {
   }
 }
 
-Future<DoubanStillsPage> loadDoubanStills({
+Future<DoubanStillsPage> loadTmdbStills({
   required String scope,
   required String? subject,
   required String kind,
   required int start,
   required bool refresh,
-  StillSource source = StillSource.douban,
   String? tmdbId,
   int? season,
 }) async {
@@ -128,20 +121,14 @@ Future<DoubanStillsPage> loadDoubanStills({
       scope.isNotEmpty &&
       Get.find<AppService>().agentCacheScopeKey.value == scope;
   if (!active()) throw StateError('账号已切换');
-  final key = source == StillSource.douban
-      ? 'douban-stills-v1|$scope|$kind|$subject|$start'
-      : 'tmdb-stills-v1|$scope|$kind|${subject ?? ''}|${tmdbId ?? ''}|${season ?? ''}|$start';
+  final key =
+      'tmdb-stills-v1|$scope|$kind|${subject ?? ''}|${tmdbId ?? ''}|${season ?? ''}|$start';
   if (!kIsWeb && !refresh) {
     try {
       final info = await AppImageCacheManager.instance.getFileFromCache(key);
       if (info != null && info.validTill.isAfter(DateTime.now()) && active()) {
         final json = jsonDecode(await info.file.readAsString());
-        return DoubanStillsPage.parse(
-          json,
-          start,
-          cached: true,
-          source: source,
-        );
+        return DoubanStillsPage.parse(json, start, cached: true);
       }
     } catch (_) {
       /* 缓存失效时重新请求。 */
@@ -149,13 +136,11 @@ Future<DoubanStillsPage> loadDoubanStills({
   }
   if (!active()) throw StateError('账号已切换');
   final res = await Get.find<ApiClient>().get<dynamic>(
-    source == StillSource.douban
-        ? '/api/v1/plugin/DoubanStills/photos'
-        : '/api/v1/plugin/DoubanStills/tmdb_photos',
+    '/api/v1/plugin/DoubanStills/tmdb_photos',
     queryParameters: {
       if (subject != null) 'subject_id': subject,
-      if (source == StillSource.tmdb && tmdbId != null) 'tmdb_id': tmdbId,
-      if (source == StillSource.tmdb && season != null) 'season': season,
+      if (tmdbId != null) 'tmdb_id': tmdbId,
+      if (season != null) 'season': season,
       'kind': kind,
       'start': start,
       'count': 32,
@@ -165,7 +150,7 @@ Future<DoubanStillsPage> loadDoubanStills({
   );
   if (res.statusCode != 200) throw ApiHttpException(res.statusCode ?? 0);
   if (!active()) throw StateError('账号已切换');
-  final page = DoubanStillsPage.parse(res.data, start, source: source);
+  final page = DoubanStillsPage.parse(res.data, start);
   if (!kIsWeb && page.photos.isNotEmpty) {
     try {
       await AppImageCacheManager.instance.putFile(

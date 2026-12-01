@@ -77,6 +77,33 @@ void main() {
   });
 
   test(
+    'model choices use server capabilities and follow the routed request',
+    () async {
+      client.response = [
+        {
+          'id': 'chatgpt',
+          'label': 'ChatGPT',
+          'thinking_levels': ['auto', 'high'],
+        },
+      ];
+      final model = (await repository.fetchModelChoices()).single;
+      expect(client.path, '/api/v1/plugin/SubscriptionAssistant/models');
+      expect(model.thinkingLevels, ['auto', 'high']);
+      final result = await repository.sendRoutedMessage(
+        text: 'test',
+        sessionId: 'mobile-session',
+        attachments: const [],
+        modelChoice: model.id,
+        thinkingLevel: 'high',
+      );
+      expect((await result.single).type, 'done');
+      expect(client.path, '/api/v1/plugin/SubscriptionAssistant/stream');
+      expect(client.payload, containsPair('model_choice', 'chatgpt'));
+      expect(client.payload, containsPair('thinking_level', 'high'));
+    },
+  );
+
+  test(
     'upload multipart preserves ready receipt and rejects failed receipts',
     () async {
       final directory = await Directory.systemTemp.createTemp('agent_upload');

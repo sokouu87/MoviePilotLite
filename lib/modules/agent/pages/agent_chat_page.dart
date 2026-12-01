@@ -12,10 +12,16 @@ import 'package:moviepilot_mobile/modules/agent/widgets/agent_session_panel.dart
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 
 class AgentChatPage extends StatefulWidget {
-  const AgentChatPage({super.key, this.embedded = false, this.bottomInset = 0});
+  const AgentChatPage({
+    super.key,
+    this.embedded = false,
+    this.bottomInset = 0,
+    this.focusRequest = 0,
+  });
 
   final bool embedded;
   final double bottomInset;
+  final int focusRequest;
 
   @override
   State<AgentChatPage> createState() => _AgentChatPageState();
@@ -23,6 +29,7 @@ class AgentChatPage extends StatefulWidget {
 
 class _AgentChatPageState extends State<AgentChatPage> {
   final _inputController = TextEditingController();
+  final _inputFocus = FocusNode();
   late final AgentController _controller;
   bool _isSessionPanelOpen = false;
 
@@ -31,10 +38,34 @@ class _AgentChatPageState extends State<AgentChatPage> {
     super.initState();
     if (widget.embedded) AgentController.register();
     _controller = Get.find<AgentController>();
+    if (widget.focusRequest != 0) _requestComposerFocus();
+  }
+
+  @override
+  void didUpdateWidget(AgentChatPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusRequest != widget.focusRequest) {
+      _isSessionPanelOpen = false;
+      _requestComposerFocus();
+    }
+  }
+
+  void _requestComposerFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_controller.canSend) return;
+      final editable = _inputFocus.context
+          ?.findAncestorStateOfType<EditableTextState>();
+      if (editable != null) {
+        editable.requestKeyboard();
+      } else {
+        _inputFocus.requestFocus();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _inputFocus.dispose();
     _inputController.dispose();
     super.dispose();
   }
@@ -61,12 +92,17 @@ class _AgentChatPageState extends State<AgentChatPage> {
                 width: 1,
                 color: Theme.of(context).colorScheme.outlineVariant,
               ),
-              Expanded(child: _ChatPane(controller: _inputController)),
+              Expanded(
+                child: _ChatPane(
+                  controller: _inputController,
+                  focusNode: _inputFocus,
+                ),
+              ),
             ],
           )
         : Stack(
             children: [
-              _ChatPane(controller: _inputController),
+              _ChatPane(controller: _inputController, focusNode: _inputFocus),
               _SessionPanelOverlay(
                 visible: _isSessionPanelOpen,
                 onClose: _closeSessionDrawer,
@@ -273,7 +309,9 @@ class _AgentAppBar extends StatelessWidget implements PreferredSizeWidget {
 }
 
 class _ChatPane extends StatefulWidget {
-  const _ChatPane({required this.controller});
+  const _ChatPane({required this.controller, required this.focusNode});
+
+  final FocusNode focusNode;
 
   final TextEditingController controller;
 
@@ -536,28 +574,100 @@ class _ChatPaneState extends State<_ChatPane> {
               ],
             ),
           ),
-          Obx(
-            () => AgentInputBar(
-              controller: widget.controller,
-              enabled: _controller.canSend,
-              hasAttachments: _controller.pendingAttachments.isNotEmpty,
-              onSend: () {
-                if (!_controller.canSend) return;
-                final text = widget.controller.text;
-                unawaited(_controller.sendMessage(text));
-                widget.controller.clear();
-              },
-              onCommandsTap: _controller.canSend ? _showCommandsSheet : null,
-              onAttachTap:
-                  _controller.canSend && _controller.supportsAttachments
-                  ? _pickAndUploadAttachment
-                  : null,
-              onStopTap:
-                  _controller.isSending.value && !_controller.isStopping.value
-                  ? _stopActiveSession
-                  : null,
-            ),
-          ),
+          Obx(() {
+            final choices = _controller.modelChoices;
+            final model = _controller.selectedModel.value;
+            final thinkingLevel = _controller.selectedThinkingLevel.value;
+            final enabled = _controller.canSend;
+            return Column(
+              children: [
+                if (choices.isNotEmpty)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 14),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          PopupMenuButton<String>(
+                            enabled: enabled,
+                            tooltip: '选择模型',
+                            initialValue: model?.id ?? '',
+                            onSelected: (id) => _controller.selectModel(
+                              id.isEmpty
+                                  ? null
+                                  : choices.firstWhereOrNull(
+                                      (choice) => choice.id == id,
+                                    ),
+                            ),
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(
+                                value: '',
+                                child: Text('服务器默认'),
+                              ),
+                              for (final choice in choices)
+                                PopupMenuItem(
+                                  value: choice.id,
+                                  child: Text(choice.label),
+                                ),
+                            ],
+                            child: _ComposerMenuLabel(
+                              text: model?.label ?? '服务器默认',
+                              icon: CupertinoIcons.sparkles,
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            enabled:
+                                enabled &&
+                                (model?.thinkingLevels.length ?? 0) > 1,
+                            tooltip: '选择思考程度',
+                            initialValue: thinkingLevel,
+                            onSelected: (level) =>
+                                _controller.selectedThinkingLevel.value = level,
+                            itemBuilder: (_) => [
+                              for (final level
+                                  in model?.thinkingLevels ?? const <String>[])
+                                PopupMenuItem(
+                                  value: level,
+                                  child: Text(_thinkingLabel(level)),
+                                ),
+                            ],
+                            child: _ComposerMenuLabel(
+                              text: '思考 · ${_thinkingLabel(thinkingLevel)}',
+                              icon: CupertinoIcons.slider_horizontal_3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                AgentInputBar(
+                  controller: widget.controller,
+                  focusNode: widget.focusNode,
+                  enabled: _controller.canSend,
+                  hasAttachments: _controller.pendingAttachments.isNotEmpty,
+                  onSend: () {
+                    if (!_controller.canSend) return;
+                    final text = widget.controller.text;
+                    unawaited(_controller.sendMessage(text));
+                    widget.controller.clear();
+                  },
+                  onCommandsTap: _controller.canSend
+                      ? _showCommandsSheet
+                      : null,
+                  onAttachTap:
+                      _controller.canSend && _controller.supportsAttachments
+                      ? _pickAndUploadAttachment
+                      : null,
+                  onStopTap:
+                      _controller.isSending.value &&
+                          !_controller.isStopping.value
+                      ? _stopActiveSession
+                      : null,
+                ),
+              ],
+            );
+          }),
         ],
       ),
     );
@@ -575,6 +685,38 @@ class _ChatPaneState extends State<_ChatPane> {
       }),
     );
   }
+}
+
+String _thinkingLabel(String level) => switch (level) {
+  'off' => '关闭',
+  'low' => '低',
+  'medium' => '中',
+  'high' => '高',
+  'xhigh' => '极高',
+  'max' => '最高',
+  _ => '自动',
+};
+
+class _ComposerMenuLabel extends StatelessWidget {
+  const _ComposerMenuLabel({required this.text, required this.icon});
+
+  final String text;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14),
+        const SizedBox(width: 6),
+        Text(text, style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(width: 4),
+        const Icon(CupertinoIcons.chevron_down, size: 10),
+      ],
+    ),
+  );
 }
 
 class _EmptyChat extends StatelessWidget {

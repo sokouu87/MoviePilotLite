@@ -720,23 +720,12 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
               scope.isNotEmpty)
             DoubanStillsSection(
               key: ValueKey(sectionIdentity),
-              subject: subject,
-              imageScope: subject == null
-                  ? sectionIdentity
-                  : '$scope|$kind|$subject',
+              imageScope: sectionIdentity,
               heading: _buildSectionTitle,
-              load: (start, refresh) => loadDoubanStills(
+              load: (start, refresh) => loadTmdbStills(
                 scope: scope,
                 subject: subject,
                 kind: kind,
-                start: start,
-                refresh: refresh,
-              ),
-              loadTmdb: (start, refresh) => loadDoubanStills(
-                scope: scope,
-                subject: subject,
-                kind: kind,
-                source: StillSource.tmdb,
                 tmdbId: tmdbId,
                 season: season,
                 start: start,
@@ -1003,7 +992,10 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     final content = comment.comment ?? '';
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => DoubanEntryPage.comment(comment).open(context),
+      onTap: () => DoubanEntryPage.comment(
+        comment,
+        subjectId: controller.doubanId,
+      ).open(context),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(

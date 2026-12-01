@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_feed.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _movies = RecommendFeedTab.movies;
 const _series = RecommendFeedTab.series;
@@ -28,6 +29,50 @@ List<String?> _titles(RecommendFeed feed, RecommendFeedTab tab) =>
     feed.itemsFor(tab).map((item) => item.title).toList();
 
 void main() {
+  test('设备重启后恢复筛选和跨来源隐藏，同榜同名不同编号的作品保留', () async {
+    SharedPreferences.setMockInitialValues({});
+    const hidden = RecommendApiItem(
+      title: '同名剧集',
+      year: '2026',
+      type: '电视剧',
+      douban_id: '101',
+    );
+    final other = hidden.copyWith(douban_id: '102');
+    final alias = hidden.copyWith(douban_id: null, tmdb_id: '201');
+    RecommendFeed open() {
+      final feed = RecommendFeed(
+        now: () => DateTime(2026, 11),
+        browsePreferenceKey: () => 'browse-test',
+        loadPage: (source, page) async => switch (source) {
+          RecommendFeedSource.doubanDomestic => _page([hidden, other]),
+          _tmdbSeries => _page([alias]),
+          _ => _page([]),
+        },
+      );
+      addTearDown(feed.dispose);
+      return feed;
+    }
+
+    final first = open();
+    await first.ensureLoaded(RecommendFeedTab.domestic);
+    expect(first.browseFilter, defaultRecommendBrowseFilter);
+    expect(await first.hide(RecommendFeedTab.domestic, hidden), isTrue);
+    expect(first.itemsFor(RecommendFeedTab.domestic), [other]);
+    const filter = (
+      hideLibrary: true,
+      hideSubscribed: true,
+      minimumRating: 7.5,
+    );
+    expect(await first.setBrowseFilter(filter), isTrue);
+
+    final reopened = open();
+    await reopened.ensureLoaded(_series);
+    expect(reopened.browseFilter, filter);
+    expect(reopened.itemsFor(_series), isEmpty);
+    await reopened.ensureLoaded(RecommendFeedTab.domestic);
+    expect(reopened.itemsFor(RecommendFeedTab.domestic), [other]);
+  });
+
   test('综合和类型页按榜单顺序交织，并共享并发请求和已缓存的页', () async {
     final calls = <(RecommendFeedSource, int)>[];
     final gate = Completer<void>();

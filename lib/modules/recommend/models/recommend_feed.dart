@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/utils/media_identity_util.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 enum RecommendFeedSource {
   doubanMovies('douban', true, 'douban_movie_hot'),
@@ -47,6 +49,17 @@ typedef FeedPage = ({List<RecommendApiItem> items, bool hasMore});
 typedef FeedPageLoader =
     Future<FeedPage> Function(RecommendFeedSource source, int page);
 typedef FeedSnapshot = ({FeedPage page, bool isFresh});
+typedef RecommendBrowseFilter = ({
+  bool hideLibrary,
+  bool hideSubscribed,
+  double minimumRating,
+});
+
+const defaultRecommendBrowseFilter = (
+  hideLibrary: false,
+  hideSubscribed: false,
+  minimumRating: 0.0,
+);
 
 abstract interface class RecommendFeedStorage {
   Future<Map<RecommendFeedSource, FeedSnapshot>> read(DateTime now);
@@ -73,8 +86,10 @@ class RecommendFeed extends ChangeNotifier {
     required FeedPageLoader loadPage,
     DateTime Function()? now,
     RecommendFeedStorage? Function()? storageForSession,
+    String? Function()? browsePreferenceKey,
   }) : _loadPage = loadPage,
        _storageForSession = storageForSession,
+       _browsePreferenceKey = browsePreferenceKey,
        _now = now ?? DateTime.now;
 
   // 空页也要推进页码，单次操作最多连续跨过三页。
@@ -84,6 +99,13 @@ class RecommendFeed extends ChangeNotifier {
   final FeedPageLoader _loadPage;
   final DateTime Function() _now;
   final RecommendFeedStorage? Function()? _storageForSession;
+  final String? Function()? _browsePreferenceKey;
+  String? _preferenceKey;
+  int _preferenceRevision = 0;
+  Future<void>? _readingPreferences;
+  SharedPreferences? _preferences;
+  RecommendBrowseFilter _filter = defaultRecommendBrowseFilter;
+  final _hidden = <List<_WorkIdentity>>[];
   final _tabs = <RecommendFeedTab, _TabState>{};
   final _latestCaches = <RecommendFeedSource, _SourceCache>{};
   RecommendFeedStorage? _storage;
@@ -94,8 +116,107 @@ class RecommendFeed extends ChangeNotifier {
       (_storageForSession == null ||
           (_storage != null && identical(_storage, _storageForSession())));
 
-  List<RecommendApiItem> itemsFor(RecommendFeedTab tab) =>
-      _isSessionCurrent ? _tabs[tab]?.items ?? const [] : const [];
+  List<RecommendApiItem> itemsFor(RecommendFeedTab tab) {
+    final groups = _isSessionCurrent ? _tabs[tab]?.groups : null;
+    if (groups == null) return const [];
+    return [
+      for (final group in groups)
+        if (!_hidden.any(
+          (saved) =>
+              group.identities.any((identity) => identity.matches(saved)),
+        ))
+          group.item,
+    ];
+  }
+
+  RecommendBrowseFilter get browseFilter => _filter;
+
+  Future<void> loadBrowsePreferences() async {
+    _syncSession();
+    await _readingPreferences;
+  }
+
+  Future<bool> setBrowseFilter(RecommendBrowseFilter value) {
+    if (!_isSessionCurrent) return Future.value(false);
+    _filter = value;
+    notifyListeners();
+    return _savePreferences();
+  }
+
+  bool canHide(RecommendFeedTab tab, RecommendApiItem item) =>
+      _tabs[tab]?.groups.any(
+        (group) =>
+            identical(group.item, item) &&
+            group.identities.any((identity) => identity.canMatch),
+      ) ??
+      false;
+
+  Future<bool> hide(RecommendFeedTab tab, RecommendApiItem item) async {
+    if (!_isSessionCurrent) return false;
+    final group = _tabs[tab]?.groups
+        .where((group) => identical(group.item, item))
+        .firstOrNull;
+    if (group == null || !canHide(tab, item)) return false;
+    _hidden.add(group.identities);
+    notifyListeners();
+    return _savePreferences();
+  }
+
+  Future<void> _readPreferences(String key, int revision) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (_disposed || revision != _preferenceRevision) return;
+      _preferences = preferences;
+      final raw = preferences.getString(key);
+      if (raw == null) return;
+      final data = jsonDecode(raw);
+      if (data is! Map) return;
+      final minimum = data['minimumRating'];
+      _filter = (
+        hideLibrary: data['hideLibrary'] == true,
+        hideSubscribed: data['hideSubscribed'] == true,
+        minimumRating: minimum is num && minimum >= 0 && minimum <= 10
+            ? minimum.toDouble()
+            : 0.0,
+      );
+      final hidden = data['hidden'];
+      if (hidden is List) {
+        for (final group in hidden.whereType<List>()) {
+          final identities = group
+              .whereType<Map>()
+              .map(_WorkIdentity.fromJson)
+              .where((identity) => identity.canMatch)
+              .toList();
+          if (identities.isNotEmpty) _hidden.add(identities);
+        }
+      }
+    } catch (_) {
+      // 旧版没有单独的浏览偏好，读取失败时仍可使用默认推荐。
+    }
+  }
+
+  Future<bool> _savePreferences() async {
+    final key = _preferenceKey;
+    final preferences = _preferences;
+    if (key == null) return _browsePreferenceKey == null;
+    if (preferences == null) return false;
+    try {
+      return await preferences.setString(
+        key,
+        jsonEncode({
+          'hideLibrary': _filter.hideLibrary,
+          'hideSubscribed': _filter.hideSubscribed,
+          'minimumRating': _filter.minimumRating,
+          'hidden': [
+            for (final group in _hidden)
+              [for (final identity in group) identity.toJson()],
+          ],
+        }),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 
   bool loadingFor(RecommendFeedTab tab) =>
       _isSessionCurrent && _tabs[tab]?.operation != null;
@@ -117,9 +238,21 @@ class RecommendFeed extends ChangeNotifier {
   }
 
   bool _syncSession() {
-    if (_disposed || _storageForSession == null) return false;
-    final storage = _storageForSession();
-    if (identical(storage, _storage)) return false;
+    if (_disposed) return false;
+    final storage = _storageForSession?.call();
+    final preferenceKey = _browsePreferenceKey?.call();
+    final preferenceChanged = preferenceKey != _preferenceKey;
+    if (preferenceChanged) {
+      _preferenceKey = preferenceKey;
+      _preferences = null;
+      _filter = defaultRecommendBrowseFilter;
+      _hidden.clear();
+      _preferenceRevision++;
+      _readingPreferences = preferenceKey == null
+          ? null
+          : _readPreferences(preferenceKey, _preferenceRevision);
+    }
+    if (identical(storage, _storage)) return preferenceChanged;
     _storage = storage;
     _tabs.clear();
     _latestCaches.clear();
@@ -178,6 +311,7 @@ class RecommendFeed extends ChangeNotifier {
         identical(state.operation, operation);
     operation =
         Future<void>.microtask(() async {
+          await _readingPreferences;
           if (!isCurrent()) return;
           final today = _now();
           var rebuilding = refresh;
@@ -257,7 +391,7 @@ class RecommendFeed extends ChangeNotifier {
     sources.removeWhere((source, _) => adopted.contains(source));
     if (restored.isEmpty) return false;
     state.entries = [...state.entries, ..._interleave(restored)];
-    state.items = List.unmodifiable(_uniqueItems(state.entries));
+    state.groups = _itemGroups(state.entries);
     return true;
   }
 
@@ -374,7 +508,7 @@ class RecommendFeed extends ChangeNotifier {
         ..._interleave(incoming),
       ];
     }
-    state.items = List.unmodifiable(_uniqueItems(state.entries));
+    state.groups = _itemGroups(state.entries);
   }
 
   @override
@@ -389,7 +523,7 @@ class _TabState {
 
   final Map<RecommendFeedSource, _SourceState> sources;
   List<_FeedEntry> entries = const [];
-  List<RecommendApiItem> items = const [];
+  List<_WorkGroup> groups = const [];
   Future<void>? operation;
   bool refreshing = false;
 }
@@ -535,14 +669,19 @@ DateTime recommendRecentCutoff(DateTime today) {
 typedef _StrongKey = (String type, String namespace, String id);
 typedef _TitleKey = (String type, String title, int year);
 
-class _SeenTitle {
+class _WorkGroup {
+  _WorkGroup(this.item);
+
+  final RecommendApiItem item;
+  final identities = <_WorkIdentity>[];
   final catalogs = <String>{};
   final namespaces = <String>{};
 }
 
-Iterable<RecommendApiItem> _uniqueItems(List<_FeedEntry> entries) sync* {
-  final byId = <_StrongKey, _SeenTitle>{};
-  final byTitle = <_TitleKey, Set<_SeenTitle>>{};
+List<_WorkGroup> _itemGroups(List<_FeedEntry> entries) {
+  final groups = <_WorkGroup>[];
+  final byId = <_StrongKey, _WorkGroup>{};
+  final byTitle = <_TitleKey, Set<_WorkGroup>>{};
   for (final (source, item) in entries) {
     final type = _mediaType(source, item);
     final ids = _strongKeys(source, item, type);
@@ -555,7 +694,7 @@ Iterable<RecommendApiItem> _uniqueItems(List<_FeedEntry> entries) sync* {
     final titleKey = title.isEmpty || year == null
         ? null
         : (type, title.toLowerCase().replaceAll(_spaces, ' '), year);
-    var seen = ids.map((id) => byId[id]).whereType<_SeenTitle>().firstOrNull;
+    var seen = ids.map((id) => byId[id]).nonNulls.firstOrNull;
     if (seen == null && titleKey != null) {
       final candidates = byTitle[titleKey]?.where(
         (match) =>
@@ -566,8 +705,17 @@ Iterable<RecommendApiItem> _uniqueItems(List<_FeedEntry> entries) sync* {
         seen = candidates.single;
       }
     }
-    final isNew = seen == null;
-    final group = seen ?? _SeenTitle();
+    final group = seen ?? _WorkGroup(item);
+    if (seen == null) groups.add(group);
+    group.identities.add(
+      _WorkIdentity(
+        catalog: source.catalog,
+        ids: {for (final (type, namespace, id) in ids) '$type:$namespace:$id'},
+        title: titleKey == null
+            ? null
+            : jsonEncode([titleKey.$1, titleKey.$2, titleKey.$3]),
+      ),
+    );
     group.catalogs.add(source.catalog);
     for (final id in ids) {
       group.namespaces.add(id.$2);
@@ -576,8 +724,56 @@ Iterable<RecommendApiItem> _uniqueItems(List<_FeedEntry> entries) sync* {
     if (titleKey != null) {
       byTitle.putIfAbsent(titleKey, () => {}).add(group);
     }
-    if (isNew) yield item;
   }
+  return groups;
+}
+
+class _WorkIdentity {
+  const _WorkIdentity({required this.catalog, required this.ids, this.title});
+
+  factory _WorkIdentity.fromJson(Map data) => _WorkIdentity(
+    catalog: data['catalog'] is String ? data['catalog'] as String : '',
+    ids: (data['ids'] is List ? data['ids'] as List : const [])
+        .whereType<String>()
+        .toSet(),
+    title: data['title'] is String ? data['title'] as String : null,
+  );
+
+  final String catalog;
+  final Set<String> ids;
+  final String? title;
+
+  bool get canMatch => ids.isNotEmpty || title != null;
+
+  Map<String, Object?> toJson() => {
+    'catalog': catalog,
+    'ids': ids.toList(),
+    if (title != null) 'title': title,
+  };
+
+  bool matches(List<_WorkIdentity> saved) {
+    if (saved.any((entry) => ids.any(entry.ids.contains))) return true;
+    if (title == null || !saved.any((entry) => entry.title == title)) {
+      return false;
+    }
+    final namespaces = ids.map(_namespace).toSet();
+    if (saved.any(
+      (entry) => entry.ids.map(_namespace).any(namespaces.contains),
+    )) {
+      return false;
+    }
+    return saved.every((entry) => entry.catalog != catalog) ||
+        (ids.isEmpty &&
+            saved.any(
+              (entry) =>
+                  entry.catalog == catalog &&
+                  entry.ids.isEmpty &&
+                  entry.title == title,
+            ));
+  }
+
+  static String _namespace(String key) =>
+      key.split(':').elementAtOrNull(1) ?? '';
 }
 
 Set<_StrongKey> _strongKeys(

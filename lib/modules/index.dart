@@ -54,6 +54,7 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
   Timer? _midnight;
   late final List<ScrollController> _tabScrollControllers;
   MainTab _selectedTab = MainTab.dashboard;
+  int _agentFocusRequest = 0;
   bool _initialIndexApplied = false;
   bool _openExploreInitially = false;
   bool _restoreSuppressed = false;
@@ -253,6 +254,9 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
       setState(() => _selectedTab = tab);
       _persistSelectedTab(tab);
     }
+    if (tab == MainTab.ai) {
+      setState(() => _agentFocusRequest++);
+    }
     if (tab == MainTab.search) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _selectedTab == MainTab.search) {
@@ -325,7 +329,11 @@ class _IndexState extends State<Index> with WidgetsBindingObserver {
               body: Center(child: Text('当前服务器未启用 AI Agent')),
             );
           }
-          return AgentChatPage(embedded: true, bottomInset: floatingBarInset);
+          return AgentChatPage(
+            embedded: true,
+            bottomInset: floatingBarInset,
+            focusRequest: _agentFocusRequest,
+          );
         });
       case MainTab.discover:
         throw StateError('探索在推荐页中打开');

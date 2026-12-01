@@ -45,12 +45,48 @@ abstract class AgentRepositoryActions {
   Future<bool> stopSession(String sessionId);
 }
 
+abstract class AgentModelRouting {
+  Future<List<AgentModelChoice>> fetchModelChoices();
+
+  Future<Stream<AgentStreamEvent>> sendRoutedMessage({
+    required String text,
+    required String sessionId,
+    required List<AgentAttachment> attachments,
+    required String modelChoice,
+    required String thinkingLevel,
+  });
+}
+
 class AgentRepository
-    implements AgentRepositoryContract, AgentRepositoryActions {
+    implements
+        AgentRepositoryContract,
+        AgentRepositoryActions,
+        AgentModelRouting {
   AgentRepository({ApiClient? apiClient})
     : _apiClient = apiClient ?? Get.find<ApiClient>();
 
   final ApiClient _apiClient;
+  static const _routingPath = '/api/v1/plugin/SubscriptionAssistant';
+
+  @override
+  Future<List<AgentModelChoice>> fetchModelChoices() async {
+    final response = await _apiClient.get<dynamic>('$_routingPath/models');
+    final data = _responseData(response, '模型列表加载失败');
+    if (data is! List) return const [];
+    return [
+      for (final item in data.whereType<Map>())
+        if (item['id'] is String &&
+            item['label'] is String &&
+            item['thinking_levels'] is List)
+          AgentModelChoice(
+            id: item['id'] as String,
+            label: item['label'] as String,
+            thinkingLevels: (item['thinking_levels'] as List)
+                .whereType<String>()
+                .toList(growable: false),
+          ),
+    ];
+  }
 
   @override
   Future<List<Map<String, dynamic>>> fetchCommands() async {
@@ -231,6 +267,29 @@ class AgentRepository
     required String sessionId,
     String? clientSessionId,
     required List<AgentAttachment> attachments,
+  }) => _send(text: text, sessionId: sessionId, attachments: attachments);
+
+  @override
+  Future<Stream<AgentStreamEvent>> sendRoutedMessage({
+    required String text,
+    required String sessionId,
+    required List<AgentAttachment> attachments,
+    required String modelChoice,
+    required String thinkingLevel,
+  }) => _send(
+    text: text,
+    sessionId: sessionId,
+    attachments: attachments,
+    modelChoice: modelChoice,
+    thinkingLevel: thinkingLevel,
+  );
+
+  Future<Stream<AgentStreamEvent>> _send({
+    required String text,
+    required String sessionId,
+    required List<AgentAttachment> attachments,
+    String? modelChoice,
+    String? thinkingLevel,
   }) async {
     final logger = AgentSseLogger();
     logger.logStreamStart(sessionId: sessionId, textLength: text.length);
@@ -247,10 +306,14 @@ class AgentRepository
           .map((item) => item.inputRef)
           .toList(growable: false),
       'echo_user': true,
+      if (modelChoice != null) 'model_choice': modelChoice,
+      if (thinkingLevel != null) 'thinking_level': thinkingLevel,
     };
     debugPrint('[Agent SSE] request payload: $payload');
     final lineStream = await _apiClient.streamPostLines(
-      '/api/v1/message/agent/stream',
+      modelChoice == null
+          ? '/api/v1/message/agent/stream'
+          : '$_routingPath/stream',
       data: payload,
     );
     return lineStream

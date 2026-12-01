@@ -18,7 +18,7 @@ class PosterStatusTitle extends StatelessWidget {
     return Obx(() {
       final revision = app.recommendSessionRevision.value;
       if (!app.hasRecommendSession) return title;
-      final query = mediaLibraryQuery(item, preferTitleYear: true);
+      final query = item.posterLibraryQuery;
       return _SessionTitle(
         key: ValueKey((revision, query, item.subscription)),
         item: item,
@@ -39,7 +39,7 @@ class _SessionTitle extends StatefulWidget {
     required this.title,
   });
   final RecommendApiItem item;
-  final LibraryQuery query;
+  final LibraryQuery? query;
   final int revision;
   final Widget title;
 
@@ -63,9 +63,7 @@ class _SessionTitleState extends State<_SessionTitle> {
     final item = widget.item;
     _service.prefetchSubscribeStatus(item.subscription);
     // 缺少年份或类型时，同名作品不能可靠区分。
-    if (query.title.isNotEmpty &&
-        query.year.isNotEmpty &&
-        query.type.isNotEmpty) {
+    if (query != null) {
       _library = _service.posterLibrary.lookup(
         query,
         revision,
@@ -78,11 +76,11 @@ class _SessionTitleState extends State<_SessionTitle> {
   Widget build(BuildContext context) => FutureBuilder<bool>(
     future: _library,
     builder: (context, snapshot) => Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         if (snapshot.data == true)
           const Padding(
-            padding: EdgeInsets.only(right: 3, top: 1),
+            padding: EdgeInsets.only(right: 3),
             child: Icon(
               Icons.check_circle_rounded,
               size: 14,
@@ -100,7 +98,7 @@ class _SessionTitleState extends State<_SessionTitle> {
                     null
                 ? const SizedBox.shrink()
                 : const Padding(
-                    padding: EdgeInsets.only(right: 3, top: 1),
+                    padding: EdgeInsets.only(right: 3),
                     child: Icon(
                       Icons.favorite_rounded,
                       size: 14,

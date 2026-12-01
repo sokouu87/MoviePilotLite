@@ -406,18 +406,21 @@ class _PosterCardState extends State<_PosterCard> {
               SizedBox(
                 height: 34,
                 width: double.infinity,
-                child: PosterStatusTitle(
-                  item: widget.item,
-                  title: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: palette.titleText,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      height: 1.28,
-                      letterSpacing: -0.1,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: PosterStatusTitle(
+                    item: widget.item,
+                    title: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.titleText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        height: 1.28,
+                        letterSpacing: -0.1,
+                      ),
                     ),
                   ),
                 ),

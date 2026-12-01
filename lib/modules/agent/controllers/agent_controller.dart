@@ -46,6 +46,10 @@ class AgentController extends GetxController {
   final isStopping = false.obs;
   final isUploading = false.obs;
   final pendingAttachments = <AgentAttachment>[].obs;
+  final modelChoices = <AgentModelChoice>[].obs;
+  final selectedModel = Rxn<AgentModelChoice>();
+  final selectedThinkingLevel = 'auto'.obs;
+  int _modelChoicesGeneration = 0;
   int _streamGeneration = 0;
   int _conversationGeneration = 0;
   bool _disposed = false;
@@ -95,10 +99,34 @@ class AgentController extends GetxController {
       if (appService.agentCacheScopeKey.value.isEmpty) return;
     }
     unawaited(_hydrateFromLocalCache());
+    unawaited(_loadModelChoices());
     loadSessions(refresh: true);
   }
 
+  Future<void> _loadModelChoices() async {
+    final repository = _repository;
+    if (repository is! AgentModelRouting) return;
+    final generation = ++_modelChoicesGeneration;
+    try {
+      final choices = await (repository as AgentModelRouting)
+          .fetchModelChoices();
+      if (!_disposed && generation == _modelChoicesGeneration) {
+        modelChoices.assignAll(choices);
+      }
+    } catch (_) {
+      // Older servers still use the unchanged native chat endpoint.
+    }
+  }
+
+  void selectModel(AgentModelChoice? model) {
+    selectedModel.value = model;
+    selectedThinkingLevel.value = 'auto';
+  }
+
   Future<void> _handleCacheScopeChanged(String scopeKey) async {
+    _modelChoicesGeneration++;
+    modelChoices.clear();
+    selectModel(null);
     _clearAttachmentDraft();
     await _cancelStream(markFailed: false);
     _persistDebounce?.cancel();
@@ -118,6 +146,7 @@ class AgentController extends GetxController {
     _hasMoreSessions = true;
     _restoreAttempted = false;
     if (scopeKey.isEmpty) return;
+    unawaited(_loadModelChoices());
     await _hydrateFromLocalCache();
     await loadSessions(refresh: true);
   }
@@ -277,6 +306,8 @@ class AgentController extends GetxController {
     final trimmed = text.trim();
     if (!canSend || (trimmed.isEmpty && pendingAttachments.isEmpty)) return;
     final attachments = List<AgentAttachment>.unmodifiable(pendingAttachments);
+    final model = selectedModel.value;
+    final thinkingLevel = selectedThinkingLevel.value;
     if (attachments.isNotEmpty && !supportsAttachments) return;
     // Reserve the send before awaiting so two taps cannot create two streams.
     isSending.value = true;
@@ -323,7 +354,15 @@ class AgentController extends GetxController {
         'Agent SSE 订阅 outboundSessionId=$outboundSessionId '
         'clientSessionId=${activeClientSessionId.value}',
       );
-      final stream = attachments.isEmpty
+      final stream = model != null
+          ? await (_repository as AgentModelRouting).sendRoutedMessage(
+              text: trimmed,
+              sessionId: outboundSessionId,
+              attachments: attachments,
+              modelChoice: model.id,
+              thinkingLevel: thinkingLevel,
+            )
+          : attachments.isEmpty
           ? await _repository.sendMessage(
               text: trimmed,
               sessionId: outboundSessionId,

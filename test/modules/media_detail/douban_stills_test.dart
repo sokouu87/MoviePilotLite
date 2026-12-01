@@ -12,27 +12,16 @@ import 'package:moviepilot_mobile/modules/media_detail/widgets/douban_stills_sec
 import 'package:moviepilot_mobile/theme/app_theme.dart';
 
 const scope = 'https://mp.example|5|movie|123';
-DoubanStill still(int i) => (
-  id: '$i',
-  thumb: 'https://img1.doubanio.com/t$i.webp',
-  large: 'https://img1.doubanio.com/l$i.webp',
-);
-
-DoubanStill tmdbStill(int n) => (
+DoubanStill still(int n) => (
   id: 'still$n.jpg',
   thumb: 'https://image.tmdb.org/t/p/w500/still$n.jpg',
   large: 'https://image.tmdb.org/t/p/original/still$n.jpg',
 );
 
-Future<void> seedImage(
-  DoubanStill photo, {
-  required bool full,
-  StillSource source = StillSource.douban,
-}) async {
+Future<void> seedImage(DoubanStill photo, {required bool full}) async {
   final provider = CachedNetworkImageProvider(
     full ? photo.large : photo.thumb,
-    cacheKey:
-        '${source.name}-still|$scope|${photo.id}|${full ? 'large' : 'thumb'}',
+    cacheKey: 'tmdb-still|$scope|${photo.id}|${full ? 'large' : 'thumb'}',
   );
   final key = await ResizeImage.resizeIfNeeded(
     full ? null : 440,
@@ -49,12 +38,7 @@ Future<void> seedImage(
   );
 }
 
-Widget app(
-  StillsLoader fn, {
-  double before = 0,
-  StillsLoader? tmdb,
-  String? subject = '123',
-}) => MaterialApp(
+Widget app(StillsLoader fn, {double before = 0}) => MaterialApp(
   theme: AppTheme.lightTheme,
   home: Scaffold(
     body: SingleChildScrollView(
@@ -62,10 +46,8 @@ Widget app(
         children: [
           SizedBox(height: before, width: double.infinity),
           DoubanStillsSection(
-            subject: subject,
             imageScope: scope,
             load: fn,
-            loadTmdb: tmdb ?? (s, r) async => const DoubanStillsPage([], null),
             heading: (title) => Text(title),
           ),
           const SizedBox(height: 800),
@@ -76,7 +58,7 @@ Widget app(
 );
 void main() {
   test('TMDB 仅接收官方图片；只有发向 MP 的资源请求附带 Cookie', () {
-    final ok = tmdbStill(1);
+    final ok = still(1);
     const webp = 'https://image.tmdb.org/t/p/w300/episode.webp';
     final payload = {
       'photos': [
@@ -91,15 +73,14 @@ void main() {
           'thumb': 'https://sample@image.tmdb.org/t/p/w500/bad.jpg',
         },
         {'id': '../other.jpg', 'thumb': ok.thumb},
-        {'id': 'bad.jpg', 'thumb': still(1).thumb},
+        {'id': 'bad.jpg', 'thumb': 'https://img1.doubanio.com/t1.webp'},
       ],
       'has_more': false,
     };
-    expect(
-      DoubanStillsPage.parse(payload, 0, source: StillSource.tmdb).photos,
-      [ok, (id: 'episode.webp', thumb: webp, large: webp)],
-    );
-    expect(DoubanStillsPage.parse(payload, 0).photos, isEmpty);
+    expect(DoubanStillsPage.parse(payload, 0).photos, [
+      ok,
+      (id: 'episode.webp', thumb: webp, large: webp),
+    ]);
     final req = tmdbStillProxy(
       ok.thumb,
       baseUrl: 'https://mp.example/prefix',
@@ -116,7 +97,7 @@ void main() {
     );
     expect(
       tmdbStillProxy(
-        still(1).thumb,
+        'https://img1.doubanio.com/t1.webp',
         baseUrl: 'https://mp.example',
         cookie: 'qa_resource=example',
       ),
@@ -124,152 +105,28 @@ void main() {
     );
   });
 
-  testWidgets('前三张豆瓣缩略图都拒绝时自动打开同片 TMDB 相册并续页', (tester) async {
-    for (var n = 1; n <= 4; n++) {
-      await seedImage(tmdbStill(n), full: false, source: StillSource.tmdb);
-      await seedImage(tmdbStill(n), full: true, source: StillSource.tmdb);
-    }
-    final starts = <int>[];
-    await tester.pumpWidget(
-      app(
-        (s, r) async =>
-            DoubanStillsPage(List.generate(32, (i) => still(i + 10)), 32),
-        tmdb: (s, r) async {
-          starts.add(s);
-          return s == 0
-              ? DoubanStillsPage([tmdbStill(1), tmdbStill(2), tmdbStill(3)], 3)
-              : DoubanStillsPage([tmdbStill(4)], null);
-        },
-      ),
-    );
-    await tester.pump();
-    final finder = find.byType(CachedNetworkImage);
-    final thumbs = tester.widgetList<CachedNetworkImage>(finder).toList();
-    expect(thumbs.length, 3);
-    final ctx = tester.element(finder.first);
-    for (final image in thumbs) {
-      image.errorWidget!(ctx, image.imageUrl, '418');
-    }
-    await tester.pumpAndSettle();
-    expect(starts, [0]);
-    expect(find.text('TMDB 剧照'), findsOneWidget);
-    expect(find.text('去豆瓣看剧照'), findsNothing);
-    await tester.tap(find.bySemanticsLabel('查看第 2 张剧照'));
-    await tester.pumpAndSettle();
-    expect(find.text('TMDB 剧照 · 2'), findsOneWidget);
-    expect(starts, [0, 3]);
-    await tester.drag(find.byType(PageView), const Offset(-650, 0));
-    await tester.pumpAndSettle();
-    expect(find.text('TMDB 剧照 · 3'), findsOneWidget);
-  });
-
-  testWidgets('一张豆瓣剧照能解码就保留该来源并显示整批照片', (tester) async {
-    await seedImage(still(112), full: false);
-    await seedImage(still(113), full: false);
-    var fallbackCalls = 0;
-    await tester.pumpWidget(
-      app(
-        (s, r) async =>
-            DoubanStillsPage(List.generate(6, (i) => still(i + 110)), null),
-        tmdb: (s, r) async {
-          fallbackCalls++;
-          return const DoubanStillsPage([], null);
-        },
-      ),
-    );
-    await tester.pumpAndSettle();
-    final images = find.byType(CachedNetworkImage);
-    final ctx = tester.element(images.first);
-    for (final image
-        in tester
-            .widgetList<CachedNetworkImage>(images)
-            .where(
-              (item) =>
-                  item.imageUrl == still(110).thumb ||
-                  item.imageUrl == still(111).thumb,
-            )) {
-      image.errorWidget!(ctx, image.imageUrl, '418');
-    }
-    await tester.pumpAndSettle();
-    expect(fallbackCalls, 0);
-    expect(find.text('剧照'), findsOneWidget);
-    expect(
-      tester
-          .widgetList<CachedNetworkImage>(images)
-          .any((item) => item.imageUrl == still(113).thumb),
-      isTrue,
-    );
-  });
-
-  testWidgets('两个来源暂时无图时可重试，豆瓣恢复就优先显示', (tester) async {
-    var attempt = 0;
+  testWidgets('首次读 TMDB，接口故障可重试', (tester) async {
+    final refreshes = <bool>[];
     await seedImage(still(1), full: false);
     await tester.pumpWidget(
-      app((s, r) async {
-        attempt++;
-        return DoubanStillsPage(r ? [still(1)] : [], null);
-      }, tmdb: (s, r) async => throw StateError('offline')),
+      app((start, refresh) async {
+        refreshes.add(refresh);
+        if (!refresh) throw StateError('offline');
+        return DoubanStillsPage([still(1)], null);
+      }),
     );
     await tester.pumpAndSettle();
-    expect(find.text('去豆瓣看剧照'), findsOneWidget);
     await tester.tap(find.text('重试加载剧照'));
     await tester.pumpAndSettle();
-    expect(attempt, 2);
-    expect(find.text('剧照'), findsOneWidget);
-  });
-
-  testWidgets('原生 TMDB 入口不依赖豆瓣 ID', (tester) async {
-    var doubanCalls = 0;
-    await seedImage(tmdbStill(1), full: false, source: StillSource.tmdb);
-    await tester.pumpWidget(
-      app(
-        (s, r) async {
-          doubanCalls++;
-          return const DoubanStillsPage([], null);
-        },
-        subject: null,
-        tmdb: (s, r) async => DoubanStillsPage([tmdbStill(1)], null),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(doubanCalls, 0);
+    expect(refreshes, [false, true]);
     expect(find.text('TMDB 剧照'), findsOneWidget);
     expect(find.text('去豆瓣看剧照'), findsNothing);
   });
 
-  test('仅接受公开的豆瓣 HTTPS 图片，按服务端游标继续', () {
-    final page = DoubanStillsPage.parse({
-      'photos': [
-        {'id': '1', 'thumb': still(1).thumb, 'large': still(1).large},
-        {
-          'id': '2',
-          'thumb': 'https://img1.doubanio.com.example.com/x',
-          'large': 'https://password@img1.doubanio.com/x',
-        },
-        {
-          'id': '3',
-          'thumb': 'http://img1.doubanio.com/x',
-          'large': 'https://img1.doubanio.com:9000/x',
-        },
-      ],
-      'has_more': true,
-      'next_start': 32,
-    }, 0);
-    expect(page.photos, [still(1)]);
-    expect(page.nextStart, 32);
-    expect(
-      DoubanStillsPage.parse({
-        'photos': [],
-        'has_more': true,
-        'next_start': 32,
-      }, 32).nextStart,
-      isNull,
-    );
-  });
   test('直接载荷和 V3 信封经过真实的 ApiClient 拦截器均可读取', () async {
     final payload = {
       'photos': [
-        {'id': '2', 'thumb': still(2).thumb, 'large': still(2).large},
+        {'id': still(2).id, 'thumb': still(2).thumb, 'large': still(2).large},
       ],
       'has_more': false,
     };
@@ -292,7 +149,7 @@ void main() {
           ),
         );
       final response = await dio.get<dynamic>(
-        '/api/v1/plugin/DoubanStills/photos',
+        '/api/v1/plugin/DoubanStills/tmdb_photos',
       );
       expect(DoubanStillsPage.parse(response.data, 0).photos, [still(2)]);
       dio.close();
@@ -329,7 +186,7 @@ void main() {
     );
     expect(pick([item, item]), '12');
   });
-  testWidgets('视口附近才首次读取，接口故障仅显示外链', (tester) async {
+  testWidgets('视口附近才首次读取，接口故障显示重试', (tester) async {
     final starts = <int>[];
     await tester.pumpWidget(
       app((start, refresh) async {
@@ -345,7 +202,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(starts, [0]);
-    expect(find.text('去豆瓣看剧照'), findsOneWidget);
+    expect(find.text('重试加载剧照'), findsOneWidget);
   });
   testWidgets('缓存图片单独失败时请求新链接，仍可点击其他图片', (tester) async {
     for (var i = 1; i <= 3; i++) {
@@ -380,7 +237,11 @@ void main() {
     expect(find.text('去豆瓣看剧照'), findsNothing);
   });
   testWidgets('全屏跟随可用相片，同一地址复用缩略图缓存，最后一张失效仍可关闭', (tester) async {
-    final same = (id: '2', thumb: still(2).thumb, large: still(2).thumb);
+    final same = (
+      id: still(2).id,
+      thumb: still(2).thumb,
+      large: still(2).thumb,
+    );
     await seedImage(still(1), full: false);
     await seedImage(same, full: false);
     await tester.pumpWidget(
@@ -401,14 +262,14 @@ void main() {
     );
     thumbs[0].errorWidget!(ctx, thumbs[0].imageUrl, '418');
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 1'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 1'), findsOneWidget);
     thumbs[1].errorWidget!(ctx, thumbs[1].imageUrl, '418');
     await tester.pumpAndSettle();
     expect(find.byType(PageView), findsNothing);
-    expect(find.text('去豆瓣看剧照'), findsOneWidget);
+    expect(find.text('重试加载剧照').hitTestable(), findsOneWidget);
     await tester.tap(find.byType(CloseButton));
     await tester.pumpAndSettle();
-    expect(find.text('去豆瓣看剧照'), findsOneWidget);
+    expect(find.text('重试加载剧照'), findsOneWidget);
   });
   testWidgets(
     'Android 双指缩放、单指平移，缩回后支持八向退出',
@@ -457,18 +318,18 @@ void main() {
       await tester.dragFrom(center, const Offset(80, 60));
       await tester.pumpAndSettle();
       expect(controller.value.getTranslation(), isNot(translation));
-      expect(find.text('剧照 · 2'), findsOneWidget);
+      expect(find.text('TMDB 剧照 · 2'), findsOneWidget);
       await pinch(160, 18);
       expect(controller.value.getMaxScaleOnAxis(), closeTo(1, .01));
       for (final direction in [
-        const Offset(0, -100),
-        const Offset(0, 100),
+        const Offset(0, -130),
+        const Offset(0, 130),
         const Offset(-90, -90),
         const Offset(90, -90),
         const Offset(-90, 90),
         const Offset(90, 90),
-        const Offset(100, 0),
-        const Offset(-100, 0),
+        const Offset(140, 0),
+        const Offset(-140, 0),
       ]) {
         final start = direction.dy == 0
             ? tester.getTopLeft(page) + Offset(direction.dx > 0 ? 70 : 730, 230)
@@ -480,7 +341,7 @@ void main() {
           findsNothing,
           reason: '退出方向 $direction',
         );
-        if (direction != const Offset(-100, 0)) await open();
+        if (direction != const Offset(-140, 0)) await open();
       }
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
@@ -510,7 +371,7 @@ void main() {
     await tester.dragFrom(tester.getCenter(hint), const Offset(-160, 0));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('剧照 · 2'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 2'), findsOneWidget);
     final before = tester.getRect(viewer.first);
     final image = find.descendant(
       of: viewer.first,
@@ -536,7 +397,7 @@ void main() {
     expect(tester.getRect(image.first), imageBefore);
     await tester.drag(page, const Offset(-160, 0));
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 3'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 3'), findsOneWidget);
     expect(hint, findsNothing);
     await tester.tap(find.byType(CloseButton));
     await tester.pumpAndSettle();
@@ -548,7 +409,42 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(tester.takeException(), isNull);
   });
-  testWidgets('相册缩略图续页并定位大图', (tester) async {
+  testWidgets('大图跟手移动、背景变淡，短拖回弹，长拖退出', (tester) async {
+    await seedImage(still(1), full: false);
+    await seedImage(still(1), full: true);
+    await tester.pumpWidget(
+      app((_, _) async => DoubanStillsPage([still(1)], null)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('查看第 1 张剧照'));
+    await tester.pumpAndSettle();
+
+    final page = find.byType(PageView);
+    final image = find.descendant(of: page, matching: find.byType(RawImage));
+    final original = tester.getRect(image);
+    final gesture = await tester.startGesture(original.center);
+    const drag = Offset(22, 54);
+    await gesture.moveBy(drag);
+    await tester.pump();
+    expect(tester.getRect(image), original.shift(drag));
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold).last).backgroundColor!.a,
+      lessThan(1),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(image), original);
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold).last).backgroundColor,
+      Colors.black,
+    );
+
+    await tester.dragFrom(original.center, const Offset(24, 180));
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+  });
+
+  testWidgets('相册铺满安全区、顶部下拖关闭，可续页并定位大图', (tester) async {
     final starts = <int>[];
     for (var i = 1; i <= 7; i++) {
       await seedImage(still(i), full: false);
@@ -569,9 +465,15 @@ void main() {
     await tester.tap(find.byTooltip('全部剧照'));
     await tester.pumpAndSettle();
     expect(starts, [0, 32]);
+    expect(tester.getTopLeft(find.byType(ListTile)).dy, 0);
+    await tester.drag(find.byType(GridView), const Offset(0, 220));
+    await tester.pumpAndSettle();
+    expect(find.byType(GridView), findsNothing);
+    await tester.tap(find.byTooltip('全部剧照'));
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('浏览第 7 张剧照'));
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 7'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 7'), findsOneWidget);
     final shown = tester.widget<CachedNetworkImage>(
       find.byType(CachedNetworkImage).hitTestable().first,
     );
@@ -595,8 +497,8 @@ void main() {
     expect(starts, [0]);
     await tester.tap(find.bySemanticsLabel('查看第 2 张剧照'));
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 2'), findsOneWidget);
-    final title = tester.element(find.text('剧照 · 2'));
+    expect(find.text('TMDB 剧照 · 2'), findsOneWidget);
+    final title = tester.element(find.text('TMDB 剧照 · 2'));
     final closeIcon = tester.element(
       find.descendant(
         of: find.byType(CloseButton),
@@ -608,7 +510,7 @@ void main() {
     expect(starts, [0, 32]);
     await tester.drag(find.byType(PageView), const Offset(-650, 0));
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 3'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 3'), findsOneWidget);
     final pos = tester.getCenter(find.byType(PageView));
     Future<void> doubleTap() async {
       await tester.tapAt(pos);
@@ -624,13 +526,13 @@ void main() {
     );
     await tester.drag(find.byType(PageView), const Offset(-500, 0));
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 3'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 3'), findsOneWidget);
     await doubleTap();
     await tester.drag(find.byType(PageView), const Offset(-650, 0));
     await tester.pumpAndSettle();
-    expect(find.text('剧照 · 4'), findsOneWidget);
+    expect(find.text('TMDB 剧照 · 4'), findsOneWidget);
     await tester.tap(find.byType(CloseButton));
     await tester.pumpAndSettle();
-    expect(find.text('剧照'), findsOneWidget);
+    expect(find.text('TMDB 剧照'), findsOneWidget);
   });
 }

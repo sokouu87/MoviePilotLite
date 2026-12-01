@@ -46,6 +46,18 @@ class AgentSession {
   }
 }
 
+class AgentModelChoice {
+  const AgentModelChoice({
+    required this.id,
+    required this.label,
+    required this.thinkingLevels,
+  });
+
+  final String id;
+  final String label;
+  final List<String> thinkingLevels;
+}
+
 class AgentChatMessage {
   const AgentChatMessage({
     required this.id,

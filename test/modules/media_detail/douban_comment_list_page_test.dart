@@ -73,7 +73,13 @@ void main() {
                 doubanId: '123',
                 typeName: '电影',
                 title: '电影',
-                initialItems: [DoubanComment(id: '1', comment: '第一条短评')],
+                initialItems: [
+                  DoubanComment(
+                    id: '1',
+                    comment: '第一条短评',
+                    url: 'https://movie.douban.com/subject/123/comments',
+                  ),
+                ],
                 initialTotal: 2,
               ),
             ),
@@ -93,7 +99,9 @@ void main() {
     expect(service.starts, isEmpty);
     await tester.tap(find.text('第一条短评'));
     await tester.pumpAndSettle();
-    expect(find.text('MoviePilot 未提供这条短评的回应数据。'), findsOneWidget);
+    expect(find.text('这条短评暂无原文链接。'), findsOneWidget);
+    expect(find.text('打开豆瓣短评列表'), findsOneWidget);
+    expect(find.text('在豆瓣打开原文'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('查看更多短评 · 共 2'));

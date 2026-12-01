@@ -5,17 +5,31 @@ class _StillsViewer extends StatefulWidget {
     required this.album,
     required this.initialPhoto,
     required this.imageScope,
-    required this.openDouban,
   });
   final _StillsAlbum album;
   final DoubanStill initialPhoto;
   final String imageScope;
-  final VoidCallback? openDouban;
   @override
   State<_StillsViewer> createState() => _StillsViewerState();
 }
 
-class _StillsViewerState extends State<_StillsViewer> {
+class _StillsViewerState extends State<_StillsViewer>
+    with SingleTickerProviderStateMixin {
+  Offset _offset = Offset.zero;
+  Offset _releaseOffset = Offset.zero;
+  late final AnimationController _return;
+
+  void _track(Offset offset) {
+    if (_return.isAnimating) _return.stop();
+    setState(() => _offset = offset);
+  }
+
+  void _release() {
+    if (_offset == Offset.zero) return;
+    _releaseOffset = _offset;
+    _return.forward(from: 0);
+  }
+
   late List<DoubanStill> _photos = widget.album.visible;
   late int _index = _photos
       .indexWhere((p) => p.id == widget.initialPhoto.id)
@@ -26,6 +40,16 @@ class _StillsViewerState extends State<_StillsViewer> {
   @override
   void initState() {
     super.initState();
+    _return =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 180),
+        )..addListener(() {
+          setState(
+            () => _offset =
+                _releaseOffset * (1 - Curves.easeOut.transform(_return.value)),
+          );
+        });
     _hintTimer = Timer(const Duration(milliseconds: 2500), () {
       setState(() => _showHint = false);
     });
@@ -62,9 +86,12 @@ class _StillsViewerState extends State<_StillsViewer> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.black,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: .85,
-        child: ListenableBuilder(
+      showDragHandle: false,
+      builder: (context) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 1,
+        minChildSize: .85,
+        builder: (context, scroll) => ListenableBuilder(
           listenable: widget.album,
           builder: (context, _) {
             final photos = widget.album.visible;
@@ -82,6 +109,8 @@ class _StillsViewerState extends State<_StillsViewer> {
                 ),
                 Expanded(
                   child: GridView.builder(
+                    controller: scroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(8),
                     gridDelegate:
                         const SliverGridDelegateWithMaxCrossAxisExtent(
@@ -90,10 +119,7 @@ class _StillsViewerState extends State<_StillsViewer> {
                           mainAxisSpacing: 4,
                         ),
                     itemCount:
-                        photos.length +
-                        (widget.album.next != null && !widget.album.probing
-                            ? 1
-                            : 0),
+                        photos.length + (widget.album.next != null ? 1 : 0),
                     itemBuilder: (context, i) {
                       if (i == photos.length) {
                         if (!widget.album.error && !widget.album.loading) {
@@ -123,7 +149,6 @@ class _StillsViewerState extends State<_StillsViewer> {
                           child: _image(
                             photo,
                             scope: widget.imageScope,
-                            source: widget.album.source,
                             full: false,
                             onError: () => scheduleMicrotask(
                               () => widget.album.markBroken(photo),
@@ -154,7 +179,6 @@ class _StillsViewerState extends State<_StillsViewer> {
 
   void _loadNearEnd() {
     if (_photos.isNotEmpty &&
-        !widget.album.probing &&
         _index >= _photos.length - 2 &&
         !widget.album.error) {
       unawaited(widget.album.loadNext());
@@ -164,6 +188,7 @@ class _StillsViewerState extends State<_StillsViewer> {
   @override
   void dispose() {
     _hintTimer.cancel();
+    _return.dispose();
     widget.album.removeListener(_update);
     _pages.dispose();
     super.dispose();
@@ -171,10 +196,12 @@ class _StillsViewerState extends State<_StillsViewer> {
 
   @override
   Widget build(BuildContext context) {
+    final opacity = (1 - _offset.distance / 360).clamp(0.18, 1.0);
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: Colors.black.withValues(alpha: opacity),
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: Colors.white,
         iconTheme: const IconThemeData(color: Colors.white),
         actionsIconTheme: const IconThemeData(color: Colors.white),
@@ -207,73 +234,75 @@ class _StillsViewerState extends State<_StillsViewer> {
         child: _photos.isEmpty
             ? Center(
                 child: TextButton(
-                  onPressed: widget.openDouban ?? widget.album.retry,
-                  child: Text(widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照'),
+                  onPressed: widget.album.retry,
+                  child: const Text('重试加载剧照'),
                 ),
               )
             : Stack(
                 fit: StackFit.expand,
                 children: [
-                  PageView.builder(
-                    controller: _pages,
-                    itemCount: _photos.length,
-                    physics: const NeverScrollableScrollPhysics(),
-                    onPageChanged: (index) {
-                      if (index >= _photos.length) return;
-                      setState(() {
-                        _index = index;
-                      });
-                      _loadNearEnd();
-                    },
-                    itemBuilder: (context, i) {
-                      final p = _photos[i];
-                      final fallback = Center(
-                        child: TextButton(
-                          onPressed: widget.openDouban ?? widget.album.retry,
-                          child: Text(
-                            widget.openDouban == null ? '重试加载剧照' : '去豆瓣看剧照',
+                  Transform.translate(
+                    offset: _offset,
+                    child: PageView.builder(
+                      controller: _pages,
+                      itemCount: _photos.length,
+                      physics: const NeverScrollableScrollPhysics(),
+                      onPageChanged: (index) {
+                        if (index >= _photos.length) return;
+                        setState(() {
+                          _index = index;
+                        });
+                        _loadNearEnd();
+                      },
+                      itemBuilder: (context, i) {
+                        final p = _photos[i];
+                        final fallback = Center(
+                          child: TextButton(
+                            onPressed: widget.album.retry,
+                            child: const Text('重试加载剧照'),
                           ),
-                        ),
-                      );
-                      return _ZoomableStill(
-                        key: ValueKey(p.id),
-                        onSwipe: (delta, onPhoto) {
-                          if (i != _index) return;
-                          final horizontal =
-                              delta.dx.abs() > delta.dy.abs() * 1.6;
-                          final target = i + (delta.dx < 0 ? 1 : -1);
-                          if (onPhoto &&
-                              horizontal &&
-                              target >= 0 &&
-                              target < _photos.length) {
-                            _pages.animateToPage(
-                              target,
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOut,
-                            );
-                          } else {
-                            Navigator.of(context).pop();
-                          }
-                        },
-                        child: _image(
-                          p,
-                          source: widget.album.source,
-                          scope: widget.imageScope,
-                          full: true,
-                          onError: () => scheduleMicrotask(
-                            () => widget.album.refreshIfExpired(p),
-                          ),
-                          fallback: _image(
+                        );
+                        return _ZoomableStill(
+                          key: ValueKey(p.id),
+                          onDrag: (offset) {
+                            if (i == _index) _track(offset);
+                          },
+                          onCancelDrag: () {
+                            if (i == _index) _release();
+                          },
+                          onSwipe: (delta, dismiss) {
+                            if (i != _index) return;
+                            if (dismiss) {
+                              Navigator.of(context).pop();
+                              return;
+                            }
+                            final target = i + (delta.dx < 0 ? 1 : -1);
+                            if (target >= 0 && target < _photos.length) {
+                              _pages.animateToPage(
+                                target,
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOut,
+                              );
+                            }
+                          },
+                          child: _image(
                             p,
-                            source: widget.album.source,
                             scope: widget.imageScope,
-                            full: false,
-                            contain: true,
-                            fallback: fallback,
+                            full: true,
+                            onError: () => scheduleMicrotask(
+                              () => widget.album.refreshIfExpired(p),
+                            ),
+                            fallback: _image(
+                              p,
+                              scope: widget.imageScope,
+                              full: false,
+                              contain: true,
+                              fallback: fallback,
+                            ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                   Positioned(
                     left: 0,
@@ -319,8 +348,16 @@ class _StillsViewerState extends State<_StillsViewer> {
 }
 
 class _ZoomableStill extends StatefulWidget {
-  const _ZoomableStill({super.key, required this.onSwipe, required this.child});
-  final void Function(Offset delta, bool onPhoto) onSwipe;
+  const _ZoomableStill({
+    super.key,
+    required this.onDrag,
+    required this.onCancelDrag,
+    required this.onSwipe,
+    required this.child,
+  });
+  final ValueChanged<Offset> onDrag;
+  final VoidCallback onCancelDrag;
+  final void Function(Offset delta, bool dismiss) onSwipe;
   final Widget child;
   @override
   State<_ZoomableStill> createState() => _ZoomableStillState();
@@ -332,11 +369,12 @@ class _ZoomableStillState extends State<_ZoomableStill> {
   final _pointers = <int>{};
   Offset? _origin;
   bool _onPhoto = false;
+  bool? _dismiss;
 
   void _down(PointerDownEvent event) {
     _pointers.add(event.pointer);
     if (_pointers.length != 1 || _zoomed) {
-      _origin = null;
+      _cancelDrag();
       return;
     }
     _origin = event.position;
@@ -363,13 +401,38 @@ class _ZoomableStillState extends State<_ZoomableStill> {
     }
   }
 
+  void _move(PointerMoveEvent event) {
+    final origin = _origin;
+    if (_pointers.length != 1 || origin == null || _zoomed) return;
+    final delta = event.position - origin;
+    if (delta.distance < 16 && _dismiss == null) return;
+    _dismiss ??= !_onPhoto || delta.dx.abs() <= delta.dy.abs() * 1.6;
+    if (_dismiss == true) widget.onDrag(delta);
+  }
+
+  void _cancelDrag() {
+    if (_dismiss == true) widget.onCancelDrag();
+    _origin = null;
+    _dismiss = null;
+  }
+
   void _up(PointerUpEvent event) {
     _pointers.remove(event.pointer);
     final origin = _origin;
-    _origin = null;
-    if (origin == null || _zoomed) return;
-    final delta = event.position - origin;
-    if (delta.distance >= 64) widget.onSwipe(delta, _onPhoto);
+    final dismiss = _dismiss;
+    if (origin != null && !_zoomed && dismiss != null) {
+      final delta = event.position - origin;
+      final threshold = dismiss
+          ? (context.size!.shortestSide * .15).clamp(64.0, 110.0)
+          : 64.0;
+      if (delta.distance >= threshold) {
+        _origin = null;
+        _dismiss = null;
+        widget.onSwipe(delta, dismiss);
+        return;
+      }
+    }
+    _cancelDrag();
   }
 
   Offset _tap = Offset.zero;
@@ -390,10 +453,11 @@ class _ZoomableStillState extends State<_ZoomableStill> {
   Widget build(BuildContext context) => Listener(
     behavior: HitTestBehavior.opaque,
     onPointerDown: _down,
+    onPointerMove: _move,
     onPointerUp: _up,
     onPointerCancel: (event) {
       _pointers.remove(event.pointer);
-      _origin = null;
+      _cancelDrag();
     },
     child: GestureDetector(
       onDoubleTapDown: (d) => _tap = d.localPosition,

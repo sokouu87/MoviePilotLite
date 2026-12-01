@@ -7,6 +7,7 @@ class AgentInputBar extends StatelessWidget {
     required this.controller,
     required this.enabled,
     required this.onSend,
+    this.focusNode,
     this.hasAttachments = false,
     this.onCommandsTap,
     this.onAttachTap,
@@ -14,6 +15,7 @@ class AgentInputBar extends StatelessWidget {
   });
 
   final TextEditingController controller;
+  final FocusNode? focusNode;
   final bool enabled;
   final bool hasAttachments;
   final VoidCallback onSend;
@@ -186,6 +188,7 @@ class AgentInputBar extends StatelessWidget {
                           textField: true,
                           child: TextField(
                             controller: controller,
+                            focusNode: focusNode,
                             enabled: enabled,
                             minLines: 1,
                             maxLines: 5,

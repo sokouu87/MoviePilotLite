@@ -207,6 +207,12 @@ class RecommendController extends GetxController {
   late final feed = RecommendFeed(
     loadPage: _loadFeedPage,
     storageForSession: _activeFeedStorage,
+    browsePreferenceKey: () {
+      final session = _currentFeedSession();
+      if (session == null) return null;
+      final server = base64Url.encode(utf8.encode(session.server));
+      return 'MoviePilotMobile.RecommendBrowse.${session.userId}.$server';
+    },
   );
   _FeedSession? _feedSession;
   int? _feedSessionRevision;

@@ -6,6 +6,10 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:get/get.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:moviepilot_mobile/modules/discover/pages/discover_page.dart';
+import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
+import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
+import 'package:moviepilot_mobile/services/app_service.dart';
+import 'package:moviepilot_mobile/services/media_library_status.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 import 'package:moviepilot_mobile/widgets/floating_glass_surface.dart';
 
@@ -49,6 +53,9 @@ class _RecommendPageState extends State<RecommendPage>
   final _wallStorage = PageStorageBucket();
   final _localScrollController = ScrollController();
   final _pagination = <RecommendFeedTab, _WallPagination>{};
+  final _libraryResults = <LibraryQuery, bool?>{};
+  final _subscriptionRequests = <SubscribeLookup>{};
+  int? _statusRevision;
   late final TabController _tabsController;
   late RecommendFeed _feed;
   RecommendFeedTab? _tab;
@@ -179,6 +186,7 @@ class _RecommendPageState extends State<RecommendPage>
       _visible &&
       tab == _tab &&
       !paging.paused &&
+      !paging.checkingLibrary &&
       _feed.hasMoreFor(tab) &&
       !_feed.loadingFor(tab) &&
       _feed.errorFor(tab) == null;
@@ -187,26 +195,60 @@ class _RecommendPageState extends State<RecommendPage>
     RecommendFeedTab tab,
     _WallPagination paging,
   ) async {
-    final feed = _feed;
-    if (feed.loadingFor(tab)) return;
-    final generation = paging.generation;
-    final lengthBefore = feed.itemsFor(tab).length;
-    await feed.loadMore(tab);
-    if (!mounted ||
-        !identical(feed, _feed) ||
-        generation != paging.generation) {
-      return;
-    }
-    paging.unchangedBatches = feed.itemsFor(tab).length > lengthBefore
-        ? 0
-        : paging.unchangedBatches + 1;
+    if (_feed.loadingFor(tab)) return;
+    paging.previousVisibleCount = paging.visibleCount;
+    await _feed.loadMore(tab);
   }
 
   Future<void> _refresh(RecommendFeedTab tab, _WallPagination paging) {
-    paging.generation++;
     paging.unchangedBatches = 0;
     paging.approachingEnd = false;
+    paging.previousVisibleCount = null;
+    _libraryResults.clear();
+    _subscriptionRequests.clear();
     return _feed.refresh(tab);
+  }
+
+  Future<void> _showBrowseFilter() async {
+    final feed = _feed;
+    final app = Get.find<AppService>();
+    final revision = app.recommendSessionRevision.value;
+    await feed.loadBrowsePreferences();
+    if (!mounted ||
+        !identical(feed, _feed) ||
+        app.recommendSessionRevision.value != revision) {
+      return;
+    }
+    final filter = await showModalBottomSheet<RecommendBrowseFilter>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) =>
+          _BrowseFilterSheet(initialFilter: feed.browseFilter),
+    );
+    if (!mounted ||
+        filter == null ||
+        !identical(feed, _feed) ||
+        app.recommendSessionRevision.value != revision ||
+        filter == feed.browseFilter) {
+      return;
+    }
+    for (final paging in _pagination.values) {
+      paging.unchangedBatches = 0;
+      paging.previousVisibleCount = null;
+    }
+    _libraryResults.clear();
+    _subscriptionRequests.clear();
+    final saved = await feed.setBrowseFilter(filter);
+    if (mounted && !saved) ToastUtil.error('筛选设置未能保存');
+  }
+
+  Future<void> _hide(RecommendFeedTab tab, RecommendApiItem item) async {
+    final paging = _pagination[tab]!;
+    paging.unchangedBatches = 0;
+    paging.previousVisibleCount = null;
+    final saved = await _feed.hide(tab, item);
+    if (mounted && !saved) ToastUtil.error('删除设置未能保存');
   }
 
   @override
@@ -214,11 +256,8 @@ class _RecommendPageState extends State<RecommendPage>
     final theme = Theme.of(context);
     final ios = theme.platform == TargetPlatform.iOS;
     final fontSize = MediaQuery.textScalerOf(context).scale(_tabFontSize);
-    final hitHeight = math.max(
-      ios ? 66.0 : kMinInteractiveDimension * 1.5,
-      fontSize * 1.5 + 16,
-    );
-    final barHeight = math.max(ios ? 51.0 : 60.0, fontSize * 1.5 + 8);
+    final hitHeight = math.max(66.0, fontSize * 1.5 + 16);
+    final barHeight = math.max(51.0, fontSize * 1.5 + 8);
     final navInset =
         MediaQuery.paddingOf(context).bottom + widget.floatingBarInset;
     final wallInset = navInset + hitHeight;
@@ -298,7 +337,7 @@ class _RecommendPageState extends State<RecommendPage>
           child: TabBar(
             controller: _tabsController,
             tabAlignment: TabAlignment.fill,
-            padding: const EdgeInsets.symmetric(horizontal: 2),
+            padding: const EdgeInsets.only(left: 2, right: 48),
             labelPadding: EdgeInsets.zero,
             dividerHeight: 0,
             dividerColor: Colors.transparent,
@@ -347,6 +386,22 @@ class _RecommendPageState extends State<RecommendPage>
             ],
           ),
         ),
+        Positioned(
+          right: 0,
+          child: ListenableBuilder(
+            listenable: _feed,
+            builder: (context, _) => IconButton(
+              tooltip: '浏览推荐筛选',
+              onPressed: _showBrowseFilter,
+              icon: Icon(
+                Icons.tune_rounded,
+                color: _feed.browseFilter == defaultRecommendBrowseFilter
+                    ? colors.onSurfaceVariant
+                    : colors.primary,
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -356,11 +411,96 @@ class _RecommendPageState extends State<RecommendPage>
     RecommendFeedTab tab,
     double bottomInset,
   ) {
+    return Obx(() {
+      final app = Get.find<AppService>();
+      final revision = app.recommendSessionRevision.value;
+      if (_statusRevision != revision) {
+        _statusRevision = revision;
+        _libraryResults.clear();
+        _subscriptionRequests.clear();
+        for (final state in _pagination.values) {
+          state.unchangedBatches = 0;
+          state.previousVisibleCount = null;
+        }
+      }
+      final filter = _feed.browseFilter;
+      final filterByStatus = app.hasRecommendSession && _visible && tab == _tab;
+      final service =
+          filterByStatus && (filter.hideLibrary || filter.hideSubscribed)
+          ? Get.find<SubscribeService>()
+          : null;
+      final items = <RecommendApiItem>[];
+      var checkingLibrary = false;
+      for (final item in _feed.itemsFor(tab)) {
+        final rating = item.vote_average;
+        if (filter.minimumRating > 0 &&
+            (rating == null ||
+                !rating.isFinite ||
+                rating < filter.minimumRating)) {
+          continue;
+        }
+        if (service != null && filter.hideSubscribed) {
+          final key = item.subscription;
+          if (key.mediaKey.isNotEmpty) {
+            if (_subscriptionRequests.add(key)) {
+              service.prefetchSubscribeStatus(key);
+            }
+            if (service.subscribeStatusRx(key).value?.id != null) continue;
+          }
+        }
+        if (service != null && filter.hideLibrary) {
+          final query = item.posterLibraryQuery;
+          if (query != null) {
+            if (!_libraryResults.containsKey(query)) {
+              _libraryResults[query] = null;
+              bool isCurrent() =>
+                  mounted && app.recommendSessionRevision.value == revision;
+              unawaited(
+                service.posterLibrary.lookup(query, revision, isCurrent).then((
+                  exists,
+                ) {
+                  if (isCurrent() && _libraryResults.containsKey(query)) {
+                    setState(() => _libraryResults[query] = exists);
+                  }
+                }),
+              );
+            }
+            final exists = _libraryResults[query];
+            if (exists == null) checkingLibrary = true;
+            if (exists != false) continue;
+          }
+        }
+        items.add(item);
+      }
+      return _buildFilteredWall(
+        context,
+        tab,
+        bottomInset,
+        items,
+        checkingLibrary,
+      );
+    });
+  }
+
+  Widget _buildFilteredWall(
+    BuildContext context,
+    RecommendFeedTab tab,
+    double bottomInset,
+    List<RecommendApiItem> items,
+    bool checkingLibrary,
+  ) {
     final paging = _pagination[tab]!;
-    final items = _feed.itemsFor(tab);
     final loading = _feed.loadingFor(tab);
     final error = _feed.errorFor(tab);
     final hasMore = _feed.hasMoreFor(tab);
+    paging.checkingLibrary = checkingLibrary;
+    if (!loading && !checkingLibrary && paging.previousVisibleCount != null) {
+      paging.unchangedBatches = items.length > paging.previousVisibleCount!
+          ? 0
+          : paging.unchangedBatches + 1;
+      paging.previousVisibleCount = null;
+    }
+    paging.visibleCount = items.length;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -408,12 +548,20 @@ class _RecommendPageState extends State<RecommendPage>
                         bottomInset + 12,
                       ),
                       child: Center(
-                        child: loading
+                        child: loading || checkingLibrary
                             ? const CircularProgressIndicator.adaptive()
                             : error != null
                             ? _RetryNotice(message: error, onRetry: retry)
+                            : hasMore && paging.paused
+                            ? TextButton(
+                                onPressed: retry,
+                                child: const Text('上滑继续浏览'),
+                              )
                             : Text(
-                                hasMore && paging.paused ? '上滑继续浏览' : '暂无推荐内容',
+                                _feed.browseFilter ==
+                                        defaultRecommendBrowseFilter
+                                    ? '暂无推荐内容'
+                                    : '没有符合筛选的作品',
                               ),
                       ),
                     ),
@@ -437,11 +585,15 @@ class _RecommendPageState extends State<RecommendPage>
                       itemBuilder: (context, index) {
                         final item = items[index];
                         return RecommendItemCard(
+                          key: ObjectKey(item),
                           item: item,
                           showPosterStatus: tab == _tab && _visible,
                           cardHeight: cardHeight,
                           cardRadius: 14,
                           onTap: () => _openDetail(item),
+                          onHide: _feed.canHide(tab, item)
+                              ? () => _hide(tab, item)
+                              : null,
                         );
                       },
                     ),
@@ -456,7 +608,7 @@ class _RecommendPageState extends State<RecommendPage>
                     sliver: SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.only(top: 12),
-                        child: loading
+                        child: loading || checkingLibrary
                             ? const Center(
                                 child: SizedBox.square(
                                   dimension: 22,
@@ -511,13 +663,75 @@ class _RecommendPageState extends State<RecommendPage>
 }
 
 class _WallPagination {
-  int generation = 0;
   int unchangedBatches = 0;
+  int visibleCount = 0;
+  int? previousVisibleCount;
+  bool checkingLibrary = false;
   bool approachingEnd = false;
   bool scheduled = false;
 
   // 筛选和去重后连续没有新海报时，等用户下一次前向滚动再读取。
   bool get paused => unchangedBatches >= 2;
+}
+
+class _BrowseFilterSheet extends StatefulWidget {
+  const _BrowseFilterSheet({required this.initialFilter});
+
+  final RecommendBrowseFilter initialFilter;
+
+  @override
+  State<_BrowseFilterSheet> createState() => _BrowseFilterSheetState();
+}
+
+class _BrowseFilterSheetState extends State<_BrowseFilterSheet> {
+  late var _hideLibrary = widget.initialFilter.hideLibrary;
+  late var _hideSubscribed = widget.initialFilter.hideSubscribed;
+  late var _minimumRating = widget.initialFilter.minimumRating;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile.adaptive(
+            title: const Text('过滤已入库'),
+            value: _hideLibrary,
+            onChanged: (value) => setState(() => _hideLibrary = value),
+          ),
+          SwitchListTile.adaptive(
+            title: const Text('过滤已订阅'),
+            value: _hideSubscribed,
+            onChanged: (value) => setState(() => _hideSubscribed = value),
+          ),
+          ListTile(
+            title: Text(
+              _minimumRating == 0
+                  ? '最低评分 · 不限'
+                  : '最低评分 · ${_minimumRating.toStringAsFixed(1)}',
+            ),
+            subtitle: Slider(
+              value: _minimumRating,
+              max: 10,
+              divisions: 100,
+              label: _minimumRating.toStringAsFixed(1),
+              onChanged: (value) => setState(() => _minimumRating = value),
+            ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop<RecommendBrowseFilter>(context, (
+              hideLibrary: _hideLibrary,
+              hideSubscribed: _hideSubscribed,
+              minimumRating: _minimumRating,
+            )),
+            child: const Text('应用'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _RetryNotice extends StatelessWidget {

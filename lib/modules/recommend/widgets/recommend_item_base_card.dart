@@ -17,11 +17,13 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
     required this.item,
     required this.child,
     this.enableContextMenu = true,
+    this.onHide,
   });
 
   final RecommendApiItem? item;
   final Widget child;
   final bool enableContextMenu;
+  final VoidCallback? onHide;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +55,9 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
                         children: [
                           Text(
                             item?.overview ?? '',
+                            style: const TextStyle(
+                              decoration: TextDecoration.none,
+                            ),
                             maxLines: 4,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -92,10 +97,24 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
                     subscribeItem: subscribeItem,
                   ),
                 if (appService.canSearch) _buildSearchAction(context),
+                if (onHide != null)
+                  CupertinoContextMenuAction(
+                    isDestructiveAction: true,
+                    trailingIcon: CupertinoIcons.eye_slash,
+                    onPressed: () {
+                      Navigator.pop(context);
+                      onHide!();
+                    },
+                    child: const Text('从浏览推荐中删除'),
+                  ),
               ];
+              final previewStyle = DefaultTextStyle.of(
+                context,
+              ).style.copyWith(decoration: TextDecoration.none);
               return CupertinoContextMenu.builder(
                 enableHapticFeedback: true,
-                builder: (context, menuState) => child,
+                builder: (context, menuState) =>
+                    DefaultTextStyle(style: previewStyle, child: child),
                 actions: menuActions,
               );
             }),

@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/media_detail/controllers/media_detail_service.dart';
 import 'package:moviepilot_mobile/modules/media_detail/models/douban_comment_models.dart';
 import 'package:moviepilot_mobile/modules/media_detail/models/douban_review_list_args.dart';
+import 'package:moviepilot_mobile/modules/media_detail/pages/douban_entry_page.dart';
 import 'package:moviepilot_mobile/modules/media_detail/pages/douban_review_list_page.dart';
 import 'package:moviepilot_mobile/modules/media_detail/widgets/douban_list_item.dart';
 
@@ -37,6 +38,19 @@ class FakeReviewService extends GetxService implements MediaDetailService {
 
 void main() {
   tearDown(Get.reset);
+
+  testWidgets('缺分享地址的影评可用正规影评 ID 打开全文和回应', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DoubanEntryPage.review(
+          DoubanReview(id: '1222033', abstract: '影评摘要示例', commentsCount: 3),
+        ),
+      ),
+    );
+    expect(find.text('影评摘要示例'), findsOneWidget);
+    expect(find.text('3 条回应'), findsOneWidget);
+    expect(find.text('在豆瓣打开原文'), findsOneWidget);
+  });
 
   testWidgets('复用预览并在加载失败后重试下一页', (tester) async {
     final service = FakeReviewService();

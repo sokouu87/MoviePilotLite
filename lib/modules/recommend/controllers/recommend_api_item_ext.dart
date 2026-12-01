@@ -5,6 +5,15 @@ import 'package:moviepilot_mobile/utils/http_path_builder_util.dart';
 
 extension RecommendApiItemExt on RecommendApiItem {
   String get mediaKey => HttpPathBuilderUtil.buildMediaPath(this);
+  LibraryQuery? get posterLibraryQuery {
+    final query = mediaLibraryQuery(this, preferTitleYear: true);
+    return query.title.isNotEmpty &&
+            query.year.isNotEmpty &&
+            query.type.isNotEmpty
+        ? query
+        : null;
+  }
+
   SubscribeLookup get subscription {
     final fields = mediaLibraryQuery(this, preferTitleYear: true);
     return subscribeLookup(

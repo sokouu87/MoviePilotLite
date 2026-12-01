@@ -270,6 +270,14 @@ void main() {
       expect(tester.getCenter(tick).dx, lessThan(tester.getCenter(heart).dx));
       expect(tester.getCenter(heart).dx, lessThan(tester.getTopLeft(title).dx));
       expect(
+        tester.getCenter(tick).dy,
+        closeTo(tester.getCenter(title).dy, 0.5),
+      );
+      expect(
+        tester.getCenter(heart).dy,
+        closeTo(tester.getCenter(title).dy, 0.5),
+      );
+      expect(
         tester
             .widget<Icon>(find.byIcon(Icons.check_circle_rounded).first)
             .color,
@@ -507,7 +515,7 @@ void main() {
   });
 
   testWidgets('长按海报可查看简介、榜单来源和既有操作', (tester) async {
-    await _mount(tester);
+    await _mount(tester, platform: TargetPlatform.iOS);
 
     final press = await tester.startGesture(tester.getCenter(_cards.first));
     await tester.pump(const Duration(milliseconds: 150));
@@ -519,6 +527,118 @@ void main() {
     expect(find.text('豆瓣').hitTestable(), findsOneWidget);
     expect(find.text('订阅').hitTestable(), findsOneWidget);
     expect(find.text('搜索').hitTestable(), findsOneWidget);
+    final decoratedText = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .where(
+          (text) => [
+            '榜单作品简介',
+            '豆瓣',
+            '订阅',
+            '搜索',
+            '从浏览推荐中删除',
+            'doubanMovies 1-1',
+          ].contains(text.text.toPlainText()),
+        );
+    for (final text in decoratedText) {
+      expect(text.text.style?.decoration, isNot(TextDecoration.underline));
+    }
+    final action = find.text('从浏览推荐中删除').hitTestable();
+    expect(action, findsOneWidget);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.text('doubanMovies 1-1'), findsNothing);
+    expect(find.text('tmdbMovies 1-1'), findsOneWidget);
+  });
+
+  testWidgets('筛选已入库、已订阅和评分，空结果页继续翻页', (tester) async {
+    final app = Get.find<AppService>() as _FakeAppService;
+    app.hasRecommendSession = true;
+    final sub = Get.find<SubscribeService>() as _FakeSubscribeService;
+    sub.libraryAnswers['已入库作品'] = true;
+    sub.subscribedKeys.add('douban:12');
+    const template = RecommendApiItem(
+      year: '2026',
+      type: '电视剧',
+      source: 'douban',
+    );
+    final pages = <int>[];
+    await _mount(
+      tester,
+      width: 320,
+      loadPage: (source, page) async {
+        if (source != RecommendFeedSource.doubanDomestic) {
+          return (items: <RecommendApiItem>[], hasMore: false);
+        }
+        pages.add(page);
+        return (
+          items: switch (page) {
+            1 => [
+              template.copyWith(
+                title: '已入库作品',
+                douban_id: '11',
+                vote_average: 9,
+              ),
+              template.copyWith(
+                title: '已订阅作品',
+                douban_id: '12',
+                vote_average: 9,
+              ),
+              template.copyWith(
+                title: '低分作品',
+                douban_id: '13',
+                vote_average: 4,
+              ),
+              template.copyWith(title: '缺评分作品', douban_id: '14'),
+              template.copyWith(
+                title: '低分作品二',
+                douban_id: '15',
+                vote_average: 4,
+              ),
+              template.copyWith(
+                title: '低分作品三',
+                douban_id: '16',
+                vote_average: 4,
+              ),
+              for (var rank = 17; rank <= 18; rank++)
+                template.copyWith(
+                  title: '低分作品 $rank',
+                  douban_id: '$rank',
+                  vote_average: 4,
+                ),
+            ],
+            _ => [
+              template.copyWith(
+                title: '第二页合格作品',
+                douban_id: '21',
+                vote_average: 8,
+              ),
+            ],
+          },
+          hasMore: page == 1,
+        );
+      },
+    );
+    await tester.tap(_category('国产'));
+    await tester.pumpAndSettle();
+    expect(pages, [1]);
+    final entry = find.byTooltip('浏览推荐筛选').hitTestable();
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('过滤已入库'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('过滤已订阅'));
+    await tester.pumpAndSettle();
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(7);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    expect(pages, [1, 2]);
+    expect(find.text('第二页合格作品').hitTestable(), findsOneWidget);
+    expect(find.text('已入库作品'), findsNothing);
+    expect(find.text('已订阅作品'), findsNothing);
+    expect(find.text('低分作品'), findsNothing);
+    expect(find.text('缺评分作品'), findsNothing);
   });
 
   testWidgets(
@@ -724,9 +844,9 @@ void main() {
           .widget<Stack>(tabStrip)
           .children
           .whereType<Positioned>()
-          .single;
-      expect(track.height, platform == TargetPlatform.iOS ? 51 : 60);
-      expect(seriesTarget.height, platform == TargetPlatform.iOS ? 66 : 72);
+          .singleWhere((child) => child.height != null);
+      expect(track.height, 51);
+      expect(seriesTarget.height, 66);
       expect(
         tester.getBottomLeft(categories).dy,
         closeTo(844 - padding - floating, 1),

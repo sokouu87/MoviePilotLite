@@ -175,7 +175,10 @@ class _DoubanCommentListPageState extends State<DoubanCommentListPage> {
                   createTime: item.createTime,
                   usefulCount: item.voteCount ?? 0,
                   content: item.comment,
-                  onTap: () => DoubanEntryPage.comment(item).open(context),
+                  onTap: () => DoubanEntryPage.comment(
+                    item,
+                    subjectId: widget.doubanId,
+                  ).open(context),
                 );
               },
             ),

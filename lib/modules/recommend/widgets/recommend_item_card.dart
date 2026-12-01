@@ -12,6 +12,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
     super.key,
     required this.item,
     this.onTap,
+    this.onHide,
     this.compact = false,
     this.cardRadius = 10,
     this.cardWidth = 150,
@@ -29,6 +30,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
   }) : item = null,
        isPlaceholder = true,
        onTap = null,
+       onHide = null,
        inLibrary = false,
        showPosterStatus = false;
 
@@ -37,6 +39,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
   final RecommendApiItem? item;
   final bool isPlaceholder;
   final VoidCallback? onTap;
+  final VoidCallback? onHide;
   final double cardWidth;
   final double? cardHeight;
   final bool inLibrary;
@@ -59,6 +62,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
         final size = _resolveSize(constraints);
         return RecommendItemBaseCard(
           item: item,
+          onHide: onHide,
           child: GestureDetector(
             onTap: onTap,
             child: _buildContent(size.width, size.height),

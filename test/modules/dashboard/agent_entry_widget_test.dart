@@ -144,6 +144,13 @@ void main() {
     expect(find.byTooltip('返回'), findsNothing);
 
     final input = find.byType(TextField);
+    expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.hide();
+    await tester.tap(ai);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+
     await tester.enterText(input, '草稿内容');
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
@@ -154,6 +161,8 @@ void main() {
     await tester.tap(ai);
     await tester.pumpAndSettle();
     expect(find.text('草稿内容'), findsOneWidget);
+    expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
 
     await tester.tap(find.byTooltip('历史会话'));
     await tester.pumpAndSettle();

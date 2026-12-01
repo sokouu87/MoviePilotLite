@@ -10,12 +10,24 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+bool isDoubanWebUri(Uri uri) =>
+    uri.scheme == 'https' &&
+    uri.userInfo.isEmpty &&
+    uri.port == 443 &&
+    (uri.host == 'douban.com' || uri.host.endsWith('.douban.com'));
+
 /// WebView 页面，支持设置 Cookie
 class WebViewScreen extends StatefulWidget {
   final String url;
   final String? cookie;
+  final bool doubanReading;
 
-  const WebViewScreen({super.key, required this.url, this.cookie});
+  const WebViewScreen({super.key, required this.url, this.cookie})
+    : doubanReading = false;
+
+  const WebViewScreen.douban({super.key, required this.url})
+    : cookie = null,
+      doubanReading = true;
 
   @override
   State<WebViewScreen> createState() => _WebViewScreenState();
@@ -59,6 +71,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) {
+            if (!mounted) return;
             // 尽早更新 URL（页面开始加载时）
             setState(() {
               _currentUrl = url;
@@ -66,6 +79,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
             });
           },
           onPageFinished: (String url) async {
+            if (!mounted) return;
             // 确保 URL 是最新的
             setState(() {
               _currentUrl = url;
@@ -82,17 +96,33 @@ class _WebViewScreenState extends State<WebViewScreen> {
               );
             }
             // 注入点击事件监听脚本
-            await _injectClickListener(controller);
+            if (widget.doubanReading) {
+              await _styleDoubanArticle(controller);
+            } else {
+              await _injectClickListener(controller);
+            }
             // 更新导航状态
             _updateNavigationState();
-            setState(() {
-              _isLoading = false;
-            });
+            if (mounted) {
+              setState(() {
+                _isLoading = false;
+              });
+            }
           },
           // 拦截导航请求，可以获取链接点击（最早的 URL 变化时机）
           onNavigationRequest: (NavigationRequest request) {
+            if (widget.doubanReading) {
+              final destination = Uri.tryParse(request.url);
+              if (request.isMainFrame &&
+                  (destination == null ||
+                      destination.scheme != 'https' ||
+                      destination.userInfo.isNotEmpty)) {
+                return NavigationDecision.prevent;
+              }
+              return NavigationDecision.navigate;
+            }
             // 在导航请求时立即更新 URL（最早的时机）
-            if (request.url != _currentUrl) {
+            if (mounted && request.url != _currentUrl) {
               setState(() {
                 _currentUrl = request.url;
               });
@@ -105,6 +135,8 @@ class _WebViewScreenState extends State<WebViewScreen> {
             return NavigationDecision.navigate;
           },
           onWebResourceError: (WebResourceError error) {
+            if (!mounted) return;
+            if (widget.doubanReading && error.isForMainFrame != true) return;
             debugPrint('WebView error: ${error.description}');
             setState(() {
               _isLoading = false;
@@ -115,7 +147,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     // Android 平台特殊处理
     if (controller.platform is AndroidWebViewController) {
-      AndroidWebViewController.enableDebugging(true);
+      AndroidWebViewController.enableDebugging(false);
       (controller.platform as AndroidWebViewController)
           .setMediaPlaybackRequiresUserGesture(false);
     }
@@ -124,13 +156,41 @@ class _WebViewScreenState extends State<WebViewScreen> {
 
     // 如果有 cookie，先设置 cookie 再加载 URL
     if (widget.cookie != null && widget.cookie!.isNotEmpty) {
-      _cookieSet = await _setCookiesWithCookieManager(widget.url, widget.cookie!);
+      _cookieSet = await _setCookiesWithCookieManager(
+        widget.url,
+        widget.cookie!,
+      );
     }
 
     // 加载 URL
     final uri = Uri.parse(widget.url);
     await controller.loadRequest(uri);
   }
+
+  Future<void> _styleDoubanArticle(WebViewController controller) async {
+    try {
+      await controller.runJavaScript(r'''
+        (() => {
+          if (location.protocol !== 'https:' ||
+              !['movie.douban.com', 'm.douban.com'].includes(location.hostname) ||
+              !/^\/(?:movie\/)?(?:subject|review)\/[1-9]\d*(?:\/|$)/.test(location.pathname) ||
+              document.getElementById('mplite-douban-reading')) return;
+          const style = document.createElement('style');
+          style.id = 'mplite-douban-reading';
+          style.textContent = '.open-app-banner, .app-download-banner, ' +
+            '#TalionNav .download-app, #dale_movie_subject_top_icon, ' +
+            '#dale_movie_review_top_right { display: none !important; }';
+          document.head.appendChild(style);
+        })();
+      ''');
+    } catch (_) {
+      // 页面可能已导航，原始网页仍可继续显示。
+    }
+  }
+
+  Future<void> _openDoubanLogin() => _controller.loadRequest(
+    Uri.https('accounts.douban.com', '/passport/login', {'redir': widget.url}),
+  );
 
   /// 使用 WebViewCookieManager 设置 Cookie（主要方式）
   Future<bool> _setCookiesWithCookieManager(
@@ -208,9 +268,9 @@ class _WebViewScreenState extends State<WebViewScreen> {
             "document.cookie = '$escapedKey=$escapedValue; path=/';",
           );
           if (domain.isNotEmpty) {
-          cookieScripts.add(
-            "document.cookie = '$escapedKey=$escapedValue; path=/; domain=$domain';",
-          );
+            cookieScripts.add(
+              "document.cookie = '$escapedKey=$escapedValue; path=/; domain=$domain';",
+            );
           }
         }
       }
@@ -433,7 +493,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   }
 
   Future<void> _openExternalBrowser() async {
-    await WebUtil.open(url: _currentLink());
+    await WebUtil.open(url: _currentLink(), internal: false);
   }
 
   Widget _buildToolbarIcon(
@@ -482,6 +542,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
     final theme = Theme.of(context);
     final current = _currentLink();
     final host = _hostLabel(current);
+    final privatePage =
+        widget.doubanReading &&
+        (host == 'accounts.douban.com' ||
+            host == 'sec.douban.com' ||
+            !isDoubanWebUri(Uri.tryParse(current) ?? Uri()));
 
     return SafeArea(
       top: false,
@@ -504,16 +569,19 @@ class _WebViewScreenState extends State<WebViewScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 GestureDetector(
-                  onTap: _copyCurrentLink,
+                  onTap: privatePage ? null : _copyCurrentLink,
                   child: Container(
                     height: 34,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHigh
-                          .withValues(alpha: 0.8),
+                      color: theme.colorScheme.surfaceContainerHigh.withValues(
+                        alpha: 0.8,
+                      ),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                        color: theme.colorScheme.outline.withValues(alpha: 0.14),
+                        color: theme.colorScheme.outline.withValues(
+                          alpha: 0.14,
+                        ),
                         width: 0.8,
                       ),
                     ),
@@ -538,11 +606,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Icon(
-                          CupertinoIcons.doc_on_doc,
-                          size: 14,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                        if (!privatePage)
+                          Icon(
+                            CupertinoIcons.doc_on_doc,
+                            size: 14,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                       ],
                     ),
                   ),
@@ -582,9 +651,16 @@ class _WebViewScreenState extends State<WebViewScreen> {
                     ),
                     _buildToolbarIcon(
                       context,
-                      icon: CupertinoIcons.compass,
-                      tooltip: '浏览器打开',
-                      onTap: _openExternalBrowser,
+                      icon: widget.doubanReading
+                          ? CupertinoIcons.person_crop_circle
+                          : CupertinoIcons.compass,
+                      tooltip: widget.doubanReading ? '登录豆瓣' : '浏览器打开',
+                      enabled:
+                          !widget.doubanReading ||
+                          host != 'accounts.douban.com',
+                      onTap: widget.doubanReading
+                          ? _openDoubanLogin
+                          : _openExternalBrowser,
                     ),
                   ],
                 ),
@@ -599,6 +675,28 @@ class _WebViewScreenState extends State<WebViewScreen> {
   @override
   Widget build(BuildContext context) {
     final isIOS = Platform.isIOS;
+
+    if (widget.doubanReading) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('豆瓣'),
+          actions: [
+            IconButton(
+              tooltip: '回到豆瓣内容',
+              onPressed: () => _controller.loadRequest(Uri.parse(widget.url)),
+              icon: const Icon(Icons.article_outlined),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            if (_isLoading) const LinearProgressIndicator(minHeight: 2),
+            Expanded(child: WebViewWidget(controller: _controller)),
+          ],
+        ),
+        bottomNavigationBar: _buildSafariToolbar(context),
+      );
+    }
 
     return Scaffold(
       // iOS 设备上移除 AppBar
