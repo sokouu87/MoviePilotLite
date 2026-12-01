@@ -39,7 +39,7 @@ class _SessionTitle extends StatefulWidget {
     required this.title,
   });
   final RecommendApiItem item;
-  final LibraryQuery? query;
+  final PosterLibraryQuery? query;
   final int revision;
   final Widget title;
 

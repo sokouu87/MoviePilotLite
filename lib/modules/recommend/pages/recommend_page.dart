@@ -53,7 +53,7 @@ class _RecommendPageState extends State<RecommendPage>
   final _wallStorage = PageStorageBucket();
   final _localScrollController = ScrollController();
   final _pagination = <RecommendFeedTab, _WallPagination>{};
-  final _libraryResults = <LibraryQuery, bool?>{};
+  final _libraryResults = <PosterLibraryQuery, bool?>{};
   final _subscriptionRequests = <SubscribeLookup>{};
   int? _statusRevision;
   late final TabController _tabsController;
@@ -177,7 +177,7 @@ class _RecommendPageState extends State<RecommendPage>
         paging.approachingEnd = false;
         return;
       }
-      unawaited(_loadNextPage(tab, paging));
+      unawaited(_loadNextPage(tab, paging, retryFailed: false));
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -187,17 +187,17 @@ class _RecommendPageState extends State<RecommendPage>
       tab == _tab &&
       !paging.paused &&
       !paging.checkingLibrary &&
-      _feed.hasMoreFor(tab) &&
-      !_feed.loadingFor(tab) &&
-      _feed.errorFor(tab) == null;
+      _feed.hasMoreFor(tab, retryFailed: false) &&
+      !_feed.loadingFor(tab);
 
   Future<void> _loadNextPage(
     RecommendFeedTab tab,
-    _WallPagination paging,
-  ) async {
+    _WallPagination paging, {
+    bool retryFailed = true,
+  }) async {
     if (_feed.loadingFor(tab)) return;
     paging.previousVisibleCount = paging.visibleCount;
-    await _feed.loadMore(tab);
+    await _feed.loadMore(tab, retryFailed: retryFailed);
   }
 
   Future<void> _refresh(RecommendFeedTab tab, _WallPagination paging) {

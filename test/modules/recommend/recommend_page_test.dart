@@ -105,9 +105,10 @@ class _FakeSubscribeService extends GetxService implements SubscribeService {
   final _status = <SubscribeLookup, Rxn<SubscribeItem>>{};
   final libraryAnswers = <String, bool>{};
   final subscribedKeys = <String>{};
+  final toggles = <(String, bool)>[];
   @override
   late final posterLibrary = PosterLibraryStatus(
-    (q) async => libraryAnswers[q.title] ?? false,
+    (q) async => libraryAnswers[q.metadata.title] ?? false,
   );
 
   @override
@@ -122,6 +123,25 @@ class _FakeSubscribeService extends GetxService implements SubscribeService {
       );
     }
   }
+
+  @override
+  Future<(bool, int?)> toggleMediaSubscribe({
+    required String mediaKey,
+    required bool isTv,
+    required bool isSubscribed,
+    String? doubanid,
+    String? name,
+    int? season,
+    String? year,
+    String? tmdbid,
+    String? subscribeId,
+  }) async {
+    toggles.add((mediaKey, isSubscribed));
+    return (true, 1);
+  }
+
+  @override
+  void refreshChangedSubscription(SubscribeLookup changed) {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -517,12 +537,10 @@ void main() {
   testWidgets('长按海报可查看简介、榜单来源和既有操作', (tester) async {
     await _mount(tester, platform: TargetPlatform.iOS);
 
-    final press = await tester.startGesture(tester.getCenter(_cards.first));
-    await tester.pump(const Duration(milliseconds: 150));
+    final anchor = tester.getRect(_cards.first);
+    await tester.longPress(_cards.first);
     await tester.pumpAndSettle();
-    await press.up();
-    await tester.pumpAndSettle();
-
+    expect(tester.getRect(_cards.first), anchor);
     expect(find.text('榜单作品简介').hitTestable(), findsWidgets);
     expect(find.text('豆瓣').hitTestable(), findsOneWidget);
     expect(find.text('订阅').hitTestable(), findsOneWidget);
@@ -542,6 +560,16 @@ void main() {
     for (final text in decoratedText) {
       expect(text.text.style?.decoration, isNot(TextDecoration.underline));
     }
+    final subscribe = find.text('订阅').hitTestable();
+    await tester.tap(subscribe);
+    await tester.pumpAndSettle();
+    final sub = Get.find<SubscribeService>() as _FakeSubscribeService;
+    expect(sub.toggles, [('douban:111', false)]);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(_cards.first);
+    await tester.pumpAndSettle();
     final action = find.text('从浏览推荐中删除').hitTestable();
     expect(action, findsOneWidget);
     await tester.tap(action);
@@ -1099,7 +1127,7 @@ void main() {
             _item(source, page, 1),
             if (page == 1) _item(source, page, 2),
           ],
-          hasMore: page == 1 && (source == first || source == failing),
+          hasMore: source == first ? page < 3 : page == 1 && source == failing,
         );
       },
     );
@@ -1107,7 +1135,10 @@ void main() {
     expect(requested, hasLength(4));
     await tester.drag(_wall, const Offset(0, -1200));
     await tester.pumpAndSettle();
-    expect(requested.skip(4), unorderedEquals([(first, 2), (failing, 2)]));
+    expect(
+      requested.skip(4).take(2),
+      unorderedEquals([(first, 2), (failing, 2)]),
+    );
     expect(find.text('doubanMovies 2-1'), findsOneWidget);
 
     final retry = find.text('重试');
@@ -1118,13 +1149,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('部分榜单加载失败，请重试').hitTestable(), findsOneWidget);
-    expect(requested, hasLength(6));
+    expect(requested.where((call) => call == (first, 3)), hasLength(1));
+    expect(requested.where((call) => call == (failing, 2)), hasLength(1));
     expect(find.text('加载更多'), findsNothing);
 
     shouldFail = false;
     await tester.tap(retry);
     await tester.pumpAndSettle();
-    expect(requested.skip(6), [(failing, 2)]);
+    expect(requested.where((call) => call == (failing, 2)), hasLength(2));
     expect(find.text('tmdbMovies 2-1'), findsOneWidget);
     expect(retry, findsNothing);
   });

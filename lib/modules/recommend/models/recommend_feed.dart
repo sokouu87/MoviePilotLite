@@ -221,9 +221,12 @@ class RecommendFeed extends ChangeNotifier {
   bool loadingFor(RecommendFeedTab tab) =>
       _isSessionCurrent && _tabs[tab]?.operation != null;
 
-  bool hasMoreFor(RecommendFeedTab tab) =>
+  bool hasMoreFor(RecommendFeedTab tab, {bool retryFailed = true}) =>
       _isSessionCurrent &&
-      (_tabs[tab]?.sources.values.any((source) => source.hasMore) ?? true);
+      (_tabs[tab]?.sources.values.any(
+            (source) => source.hasMore && (retryFailed || !source.failed),
+          ) ??
+          true);
 
   String? errorFor(RecommendFeedTab tab) {
     if (!_isSessionCurrent) return '当前帐号无发现内容权限';
@@ -263,12 +266,14 @@ class RecommendFeed extends ChangeNotifier {
 
   Future<void> refresh(RecommendFeedTab tab) => _run(tab, refresh: true);
 
-  Future<void> loadMore(RecommendFeedTab tab) => _run(tab);
+  Future<void> loadMore(RecommendFeedTab tab, {bool retryFailed = true}) =>
+      _run(tab, retryFailed: retryFailed);
 
   Future<void> _run(
     RecommendFeedTab tab, {
     bool initial = false,
     bool refresh = false,
+    bool retryFailed = true,
   }) {
     final changed = _syncSession();
     if (!_isSessionCurrent) {
@@ -298,6 +303,7 @@ class RecommendFeed extends ChangeNotifier {
         );
         sources[source] = _SourceState(cache, replacing: true);
       } else if (progress.hasMore &&
+          (retryFailed || !progress.failed) &&
           (!initial || progress.nextPage == 1 || progress.failed)) {
         sources[source] = progress;
       }

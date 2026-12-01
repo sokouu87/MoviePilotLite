@@ -37,14 +37,27 @@ class SubscribeService extends GetxService {
   ServerApiVersionService get _serverApiVersionService =>
       Get.find<ServerApiVersionService>();
 
-  late final posterLibrary = PosterLibraryStatus(
-    (query) => fetchMediaLibraryStatus(
+  late final posterLibrary = PosterLibraryStatus(_fetchPosterLibrary);
+
+  Future<bool> _fetchPosterLibrary(PosterLibraryQuery query) async {
+    final revision = _appService.recommendSessionRevision.value;
+    final server = _appService.baseUrl?.trim().replaceFirst(RegExp(r'/+$'), '');
+    final token = _appService.loginResponse?.accessToken;
+    if (server == null || server.isEmpty || token == null || token.isEmpty) {
+      return false;
+    }
+    final useV3 =
+        query.mediaKey.isNotEmpty && await _serverApiVersionService.isV3();
+    return fetchPosterLibraryStatus(
       _apiClient,
       query,
-      _appService.loginResponse!.accessToken,
-      server: _appService.baseUrl!.trim().replaceFirst(RegExp(r'/+$'), ''),
-    ),
-  );
+      token,
+      server: server,
+      useV3: useV3,
+      isCurrent: () => _appService.recommendSessionRevision.value == revision,
+    );
+  }
+
   int? _seenRevision;
 
   int _sessionRevision() {

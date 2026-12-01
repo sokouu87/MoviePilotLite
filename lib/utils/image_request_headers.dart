@@ -52,9 +52,7 @@ String? _serverBaseUrl() {
   return null;
 }
 
-/// 构建图片请求头。
-///
-/// Cookie 仅在同源时附带；其它情况返回空 map，避免凭据外泄。
+/// MoviePilot v3 的缓存图片需要与 API 相同的登录凭证。
 Map<String, String> buildImageRequestHeaders(
   String imageUrl, {
   String? cookie,
@@ -64,10 +62,32 @@ Map<String, String> buildImageRequestHeaders(
     return const <String, String>{};
   }
   final imageCookie = cookie ?? _appCookie();
-  if (imageCookie == null || imageCookie.isEmpty) {
-    return const <String, String>{};
+  final token = _resourceToken(imageUrl);
+  return {
+    if (imageCookie != null && imageCookie.isNotEmpty) 'cookie': imageCookie,
+    if (token != null && token.isNotEmpty) 'authorization': 'Bearer $token',
+  };
+}
+
+String? _resourceToken(String imageUrl) {
+  if (!isMoviePilotResourceProxyImageUrl(imageUrl) ||
+      !Get.isRegistered<ApiClient>()) {
+    return null;
   }
-  return {'cookie': imageCookie};
+  final api = Get.find<ApiClient>();
+  final base = Uri.tryParse(api.baseUrl ?? '');
+  final target = Uri.tryParse(imageUrl);
+  if (base == null ||
+      target == null ||
+      !{'http', 'https'}.contains(base.scheme) ||
+      target.scheme != base.scheme ||
+      target.host.isEmpty ||
+      target.host != base.host ||
+      target.port != base.port ||
+      target.userInfo.isNotEmpty) {
+    return null;
+  }
+  return api.token;
 }
 
 String? _appCookie() {

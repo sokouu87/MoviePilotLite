@@ -4,7 +4,6 @@ import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
 import 'package:moviepilot_mobile/modules/recommend/widgets/recommend_item_base_card.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
-import 'package:moviepilot_mobile/utils/image_util.dart';
 import 'package:moviepilot_mobile/widgets/cached_image.dart';
 
 class RecommendItemCard extends GetView<SubscribeService> {
@@ -208,17 +207,25 @@ class RecommendItemCard extends GetView<SubscribeService> {
   }
 
   Widget _buildPoster(RecommendApiItem? data, double width, double height) {
-    var imageUrl = data?.poster_path;
-    if (imageUrl != null && imageUrl.isNotEmpty) {
-      imageUrl = ImageUtil.convertCacheImageUrl(imageUrl);
-      return CachedImage(
-        imageUrl: imageUrl,
-        fit: BoxFit.cover,
-        width: width,
-        height: height,
-        borderRadius: BorderRadius.circular(cardRadius),
+    final poster = data?.poster_path?.trim() ?? '';
+    final backdrop = data?.backdrop_path?.trim() ?? '';
+    Widget image(String url, {Widget? fallback}) => CachedImage(
+      imageUrl: url,
+      fit: BoxFit.cover,
+      width: width,
+      height: height,
+      borderRadius: BorderRadius.circular(cardRadius),
+      errorWidget: fallback,
+    );
+    if (poster.isNotEmpty) {
+      return image(
+        poster,
+        fallback: backdrop.isNotEmpty && backdrop != poster
+            ? image(backdrop)
+            : null,
       );
     }
+    if (backdrop.isNotEmpty) return image(backdrop);
     return Container(
       width: width,
       height: height,

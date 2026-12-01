@@ -126,6 +126,85 @@ void main() {
     await expectLater(failure, throwsStateError);
   });
 
+  test('MobLand 按 TMDB 标识命中不同名称的入库条目', () async {
+    final api = _Api();
+    const item = RecommendApiItem(
+      title: 'MobLand',
+      tmdb_id: '247718',
+      year: '2025',
+      type: '电视剧',
+    );
+    final result = fetchPosterLibraryStatus(
+      api,
+      item.posterLibraryQuery!,
+      'test',
+      server: 'https://mp.test',
+      useV3: true,
+      isCurrent: () => true,
+    );
+    expect(api.calls.single.query, {
+      'title': 'MobLand',
+      'year': '2025',
+      'mtype': '电视剧',
+      'media_source': 'themoviedb',
+      'media_id': '247718',
+    });
+    api.answer(0, 200, {
+      'success': true,
+      'data': {
+        'item': {'id': 'emby-1'},
+      },
+    });
+    expect(await result, isTrue);
+  });
+
+  test('Doctor X 的豆瓣标识使用服务端已有的 TMDB 关系匹配', () async {
+    final api = _Api();
+    const item = RecommendApiItem(
+      title: 'Doctor X：白色黑手党时代',
+      title_year: 'Doctor X：白色黑手党时代 (2026)',
+      douban_id: '37235560',
+      type: '电视剧',
+    );
+    final result = fetchPosterLibraryStatus(
+      api,
+      item.posterLibraryQuery!,
+      'test',
+      server: 'https://mp.test',
+      useV3: true,
+      isCurrent: () => true,
+    );
+    expect(api.calls.single.query, containsPair('year', '2026'));
+    api.answer(0, 200, {
+      'success': true,
+      'data': {'item': {}},
+    });
+    await flush();
+    expect(api.calls[1].path, 'https://mp.test/api/v1/media/mapping');
+    expect(api.calls[1].query, {
+      'media_source': 'douban',
+      'media_id': '37235560',
+      'type': 'tv',
+    });
+    api.answer(1, 200, {
+      'success': true,
+      'data': {'tmdb_id': 293610, 'tmdb_type': 'tv'},
+    });
+    await flush();
+    expect(api.calls[2].query, {
+      'mtype': '电视剧',
+      'media_source': 'themoviedb',
+      'media_id': '293610',
+    });
+    api.answer(2, 200, {
+      'success': true,
+      'data': {
+        'item': {'id': 'emby-2'},
+      },
+    });
+    expect(await result, isTrue);
+  });
+
   test('海报入库同键合并、限流、失败可重试、过期重查、旧会话响应丢弃', () async {
     final replies = <Completer<bool>>[];
     var now = DateTime(2026);
@@ -138,7 +217,11 @@ void main() {
     Future<bool> lookup(String name) {
       final start = revision;
       return cache.lookup(
-        (title: name, year: '2026', type: '电影'),
+        (
+          metadata: (title: name, year: '2026', type: '电影'),
+          mediaKey: '',
+          season: null,
+        ),
         start,
         () => revision == start,
       );

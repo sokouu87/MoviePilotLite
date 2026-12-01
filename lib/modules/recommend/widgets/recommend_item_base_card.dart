@@ -8,7 +8,6 @@ import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_servic
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_models.dart';
 import 'package:moviepilot_mobile/services/app_service.dart';
-
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 
 class RecommendItemBaseCard extends GetView<SubscribeService> {
@@ -27,153 +26,159 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
 
   @override
   Widget build(BuildContext context) {
+    if (item == null || !enableContextMenu) return child;
     return Material(
       color: Colors.transparent,
-      child: item == null || !enableContextMenu
-          ? child
-          : Obx(() {
-              final subscription = item!.subscription;
-              final subscribeItem = controller
-                  .subscribeStatusRx(subscription)
-                  .value;
-              final isSubscribed =
-                  subscribeItem != null && subscribeItem.id != null;
-              final appService = Get.find<AppService>();
-              final menuActions = <Widget>[
-                CupertinoContextMenuAction(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 220,
-                      maxWidth: 280,
-                      maxHeight: 112,
-                    ),
-                    child: SingleChildScrollView(
-                      physics: const ClampingScrollPhysics(),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            item?.overview ?? '',
-                            style: const TextStyle(
-                              decoration: TextDecoration.none,
-                            ),
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (_sourceLabels.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  CupertinoIcons.link,
-                                  size: 14,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Wrap(
-                                    spacing: 4,
-                                    runSpacing: 4,
-                                    children: _buildSourceSpans(context),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (appService.canSubscribe)
-                  _buildSubscribeAction(
-                    context,
-                    isSubscribed: isSubscribed,
-                    subscription: subscription,
-                    subscribeItem: subscribeItem,
-                  ),
-                if (appService.canSearch) _buildSearchAction(context),
-                if (onHide != null)
-                  CupertinoContextMenuAction(
-                    isDestructiveAction: true,
-                    trailingIcon: CupertinoIcons.eye_slash,
-                    onPressed: () {
-                      Navigator.pop(context);
-                      onHide!();
-                    },
-                    child: const Text('从浏览推荐中删除'),
-                  ),
-              ];
-              final previewStyle = DefaultTextStyle.of(
-                context,
-              ).style.copyWith(decoration: TextDecoration.none);
-              return CupertinoContextMenu.builder(
-                enableHapticFeedback: true,
-                builder: (context, menuState) =>
-                    DefaultTextStyle(style: previewStyle, child: child),
-                actions: menuActions,
-              );
-            }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: () => _showActions(context, null),
+        onSecondaryTapDown: (details) =>
+            _showActions(context, details.globalPosition),
+        child: child,
+      ),
     );
   }
 
-  List<String> get _sourceLabels {
-    final labels = <String>[];
-
-    void addLabel(String value) {
-      if (!labels.contains(value)) {
-        labels.add(value);
-      }
-    }
-
-    final rawSource = item?.source?.trim().toLowerCase() ?? '';
-    if (rawSource.contains('douban')) addLabel('豆瓣');
-    if (rawSource.contains('imdb')) addLabel('IMDb');
-    if (rawSource.contains('bangumi')) addLabel('Bangumi');
-    if (rawSource.contains('tmdb') || rawSource.contains('themoviedb')) {
-      addLabel('TMDB');
-    }
-
-    if ((item?.douban_id ?? '').trim().isNotEmpty) addLabel('豆瓣');
-    if ((item?.imdb_id ?? '').trim().isNotEmpty) addLabel('IMDb');
-    if ((item?.bangumi_id ?? '').trim().isNotEmpty) addLabel('Bangumi');
-    if ((item?.tmdb_id ?? '').trim().isNotEmpty) addLabel('TMDB');
-
-    return labels;
-  }
-
-  List<Widget> _buildSourceSpans(BuildContext context) {
-    final displays = _sourceDisplays;
-    final widgets = <Widget>[];
-    for (var index = 0; index < displays.length; index++) {
-      final source = displays[index];
-      widgets.add(
-        Text(
-          source.label,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: source.color,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
-      if (index != displays.length - 1) {
-        widgets.add(
-          Text(
-            '/',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
+  Future<void> _showActions(BuildContext context, Offset? pointer) async {
+    final app = Get.find<AppService>();
+    final revision = app.recommendSessionRevision.value;
+    final subscription = item!.subscription;
+    final subscribeItem = app.canSubscribe
+        ? controller.subscribeStatusRx(subscription).value
+        : null;
+    final isSubscribed = subscribeItem?.id != null;
+    final colors = Theme.of(context).colorScheme;
+    final sources = _sourceDisplays;
+    final overview = item!.overview?.trim() ?? '';
+    final entries = <PopupMenuEntry<_PosterAction>>[
+      if (overview.isNotEmpty || sources.isNotEmpty)
+        PopupMenuItem<_PosterAction>(
+          enabled: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (overview.isNotEmpty)
+                  Text(
+                    overview,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                if (overview.isNotEmpty && sources.isNotEmpty)
+                  const SizedBox(height: 6),
+                if (sources.isNotEmpty)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final source in sources)
+                        Text(
+                          source.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: source.color,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
             ),
           ),
-        );
-      }
+        ),
+      if (app.canSubscribe)
+        _action(
+          _PosterAction.subscribe,
+          isSubscribed ? '取消订阅' : '订阅',
+          isSubscribed ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+          colors.onSurface,
+        ),
+      if (app.canSearch)
+        _action(
+          _PosterAction.search,
+          '搜索',
+          CupertinoIcons.search,
+          colors.onSurface,
+        ),
+      if (onHide != null)
+        _action(
+          _PosterAction.hide,
+          '从浏览推荐中删除',
+          CupertinoIcons.eye_slash,
+          colors.error,
+        ),
+    ];
+    if (entries.isEmpty) return;
+    if (pointer == null) Feedback.forLongPress(context);
+
+    final overlay =
+        Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+    final card = context.findRenderObject() as RenderBox;
+    final origin =
+        pointer ??
+        card.localToGlobal(Offset(card.size.width / 2, card.size.height / 2));
+    final anchor = overlay.globalToLocal(origin);
+    final action = await showMenu<_PosterAction>(
+      context: context,
+      position: RelativeRect.fromSize(
+        Rect.fromLTWH(anchor.dx, anchor.dy + 8, 0, 0),
+        overlay.size,
+      ),
+      constraints: const BoxConstraints(minWidth: 208, maxWidth: 266),
+      semanticLabel: '海报操作',
+      color: colors.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      menuPadding: const EdgeInsets.symmetric(vertical: 6),
+      popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              curve: Curves.easeOutCubic,
+              reverseCurve: Curves.easeInCubic,
+              duration: Duration(milliseconds: 180),
+              reverseDuration: Duration(milliseconds: 130),
+            ),
+      items: entries,
+    );
+    if (!context.mounted || revision != app.recommendSessionRevision.value) {
+      return;
     }
-    return widgets;
+    switch (action) {
+      case _PosterAction.subscribe:
+        await _toggleSubscription(subscription, isSubscribed, subscribeItem);
+      case _PosterAction.search:
+        await _openSearch();
+      case _PosterAction.hide:
+        onHide?.call();
+      case null:
+        break;
+    }
   }
+
+  PopupMenuItem<_PosterAction> _action(
+    _PosterAction action,
+    String label,
+    IconData icon,
+    Color color,
+  ) => PopupMenuItem(
+    value: action,
+    height: 44,
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(label, style: TextStyle(color: color, fontSize: 16)),
+        ),
+        const SizedBox(width: 12),
+        Icon(icon, size: 20, color: color),
+      ],
+    ),
+  );
 
   List<_SourceDisplay> get _sourceDisplays {
     final displays = <_SourceDisplay>[];
@@ -211,118 +216,51 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
     return displays;
   }
 
-  Widget _buildSubscribeAction(
-    BuildContext context, {
-    required bool isSubscribed,
+  Future<void> _toggleSubscription(
+    SubscribeLookup subscription,
+    bool isSubscribed,
     SubscribeItem? subscribeItem,
-    required SubscribeLookup subscription,
-  }) {
-    return Material(
-      child: InkWell(
-        onTap: () async {
-          Navigator.pop(context);
-          final app = Get.find<AppService>();
-          final revision = app.recommendSessionRevision.value;
-          final isTv = subscription.mtype == '电视剧';
-          final (ok, subscribeId) = await controller.toggleMediaSubscribe(
-            mediaKey: item!.mediaKey,
-            isTv: isTv,
-            isSubscribed: isSubscribed,
-            doubanid: item?.douban_id?.toString(),
-            name: subscription.title,
-            season: item?.season,
-            tmdbid: item?.tmdb_id?.toString(),
-            year: subscription.year,
-            subscribeId: subscribeItem?.id?.toString(),
+  ) async {
+    final app = Get.find<AppService>();
+    final revision = app.recommendSessionRevision.value;
+    final isTv = subscription.mtype == '电视剧';
+    final (ok, subscribeId) = await controller.toggleMediaSubscribe(
+      mediaKey: subscription.mediaKey,
+      isTv: isTv,
+      isSubscribed: isSubscribed,
+      doubanid: item?.douban_id,
+      name: subscription.title,
+      season: subscription.season,
+      tmdbid: item?.tmdb_id,
+      year: subscription.year,
+      subscribeId: subscribeItem?.id?.toString(),
+    );
+    if (revision != app.recommendSessionRevision.value) return;
+    final title = item?.title ?? '';
+    if (!ok) {
+      ToastUtil.error(isSubscribed ? '$title 取消订阅失败' : '$title 订阅失败');
+      return;
+    }
+    controller.refreshChangedSubscription(subscription);
+    if (!isSubscribed && isTv && subscribeId != null) {
+      ToastUtil.success(
+        '$title 订阅成功',
+        title: '订阅成功',
+        duration: const Duration(seconds: 3),
+        mainButtonText: '编辑',
+        onMainButtonPressed: () {
+          Get.toNamed(
+            '/subscribe-edit',
+            arguments: SubscribeItem(id: subscribeId),
           );
-          if (revision != app.recommendSessionRevision.value) return;
-          final showEditSnack =
-              ok && !isSubscribed && isTv && subscribeId != null;
-          if (ok) controller.refreshChangedSubscription(subscription);
-          Future.delayed(const Duration(milliseconds: 200), () {
-            if (ok) {
-              if (showEditSnack) {
-                ToastUtil.success(
-                  '${item?.title ?? ''} 订阅成功',
-                  title: '订阅成功',
-                  duration: const Duration(seconds: 3),
-                  mainButtonText: '编辑',
-                  onMainButtonPressed: () {
-                    Get.toNamed(
-                      '/subscribe-edit',
-                      arguments: SubscribeItem(id: subscribeId),
-                    );
-                  },
-                );
-              } else {
-                ToastUtil.success(
-                  isSubscribed
-                      ? '${item?.title} 取消订阅成功'
-                      : '${item?.title} 订阅成功',
-                );
-              }
-            } else {
-              ToastUtil.error(
-                isSubscribed ? '${item?.title} 取消订阅失败' : '${item?.title} 订阅失败',
-              );
-            }
-          });
         },
-        child: SizedBox(
-          height: 44,
-          child: Row(
-            children: [
-              SizedBox(width: 16),
-              Text(
-                isSubscribed ? '取消订阅' : '订阅',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: isSubscribed ? Colors.red : Colors.grey,
-                ),
-              ),
-              Spacer(),
-              Icon(
-                isSubscribed ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-                size: 20,
-                color: isSubscribed ? Colors.red : Colors.grey,
-              ),
-              SizedBox(width: 10),
-            ],
-          ),
-        ),
-      ),
-    );
+      );
+    } else {
+      ToastUtil.success(isSubscribed ? '$title 取消订阅成功' : '$title 订阅成功');
+    }
   }
 
-  Widget _buildSearchAction(BuildContext context) {
-    return Material(
-      child: InkWell(
-        onTap: () {
-          Navigator.pop(context);
-          _openSearch(context);
-        },
-        child: SizedBox(
-          height: 44,
-          child: Row(
-            children: [
-              SizedBox(width: 16),
-              Text('搜索'),
-              Spacer(),
-              Icon(
-                Icons.search,
-                size: 20,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              SizedBox(width: 10),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openSearch(BuildContext context) async {
+  Future<void> _openSearch() async {
     if (!Get.find<AppService>().canSearch) {
       ToastUtil.info('当前帐号无资源搜索权限');
       return;
@@ -356,6 +294,8 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
     Get.toNamed('/search-media-result', parameters: params);
   }
 }
+
+enum _PosterAction { subscribe, search, hide }
 
 class _SourceDisplay {
   const _SourceDisplay({required this.label, required this.color});
