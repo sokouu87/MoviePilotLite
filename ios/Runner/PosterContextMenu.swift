@@ -25,6 +25,7 @@ final class PosterContextMenu: NSObject, UIContextMenuInteractionDelegate {
   private var pending: Poster?
   private var displayed: Poster?
   private var liftView: UIView?
+  private var touchShield: UIView?
 
   init(registrar: FlutterPluginRegistrar) {
     self.registrar = registrar
@@ -162,16 +163,36 @@ final class PosterContextMenu: NSObject, UIContextMenuInteractionDelegate {
   }
 
   func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+    animator: UIContextMenuInteractionAnimating?
+  ) {
+    guard let container = interaction.view else { return }
+    let shield = UIView(frame: container.bounds)
+    shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    shield.accessibilityElementsHidden = true
+    container.insertSubview(shield, at: 0)
+    touchShield = shield
+  }
+
+  func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
     animator: UIContextMenuInteractionAnimating?
   ) {
     let preview = liftView
-    liftView = nil
-    displayed = nil
-    if let animator {
-      animator.addCompletion { preview?.removeFromSuperview() }
-    } else {
+    let shield = touchShield
+    let id = displayed?.id
+    let finish = { [weak self] in
       preview?.removeFromSuperview()
+      shield?.removeFromSuperview()
+      guard self?.displayed?.id == id else { return }
+      self?.liftView = nil
+      self?.touchShield = nil
+      self?.displayed = nil
+    }
+    if let animator {
+      animator.addCompletion(finish)
+    } else {
+      finish()
     }
   }
 
