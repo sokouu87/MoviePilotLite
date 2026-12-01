@@ -7,6 +7,7 @@ import 'package:moviepilot_mobile/modules/media_detail/models/douban_review_list
 import 'package:moviepilot_mobile/modules/media_detail/pages/douban_entry_page.dart';
 import 'package:moviepilot_mobile/modules/media_detail/pages/douban_review_list_page.dart';
 import 'package:moviepilot_mobile/modules/media_detail/widgets/douban_list_item.dart';
+import 'package:moviepilot_mobile/utils/douban_web_rules.dart';
 // ignore: depend_on_referenced_packages
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
@@ -48,6 +49,24 @@ void main() {
       const DoubanEntryPage.review(DoubanReview(id: '1222033')).destination,
       Uri.https('m.douban.com', '/movie/review/1222033/'),
     );
+  });
+
+  test('影评浮窗的广告资源与评论、登录资源分别处理', () {
+    for (final url in [
+      'https://at3.doubanio.com/site/kfen/common/lu_h/openjs/e/resource/o.js',
+      'https://at4.doubanio.com/mpt/creative',
+      'https://pos.baidu.com/bfp/snippetcacher.php',
+    ]) {
+      expect(isDoubanAdNavigation(Uri.parse(url)), isTrue, reason: url);
+    }
+    for (final url in [
+      'https://m.douban.com/movie/review/17860508/',
+      'https://asset.doubanio.com/cuphead/talion-static/app_pages/base.css',
+      'https://accounts.douban.com/passport/login',
+      'https://sec.douban.com/c',
+    ]) {
+      expect(isDoubanAdNavigation(Uri.parse(url)), isFalse, reason: url);
+    }
   });
 
   testWidgets('复用预览并在加载失败后重试下一页', (tester) async {

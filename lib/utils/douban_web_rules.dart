@@ -14,6 +14,7 @@ const doubanReadingHosts = {
 final _readingPath = RegExp(
   r'^/(?:(?:movie|tv)/)?(?:subject|review)/[1-9][0-9]*(?:/|$)',
 );
+final _adResources = doubanAdResourceFilters.map(RegExp.new).toList();
 
 bool isDoubanReadingPage(Uri uri) =>
     isDoubanWebUri(uri) &&
@@ -21,10 +22,8 @@ bool isDoubanReadingPage(Uri uri) =>
     _readingPath.hasMatch(uri.path);
 
 bool isDoubanAdNavigation(Uri uri) =>
-    uri.host == 'erebor.douban.com' ||
-    (isDoubanWebUri(uri) &&
-        (uri.path.startsWith('/view/dale-online/') ||
-            uri.path.startsWith('/doubanapp/')));
+    _adResources.any((pattern) => pattern.hasMatch(uri.toString())) ||
+    (isDoubanWebUri(uri) && uri.path.startsWith('/doubanapp/'));
 
 const doubanReadingScript = r'''
 (() => {
@@ -44,8 +43,10 @@ const doubanReadingScript = r'''
       '.download-app', 'a[href^="https://www.douban.com/doubanapp/"]',
       'iframe[src*="/view/dale-online/"]', 'iframe[src*="erebor.douban.com/"]',
       'iframe[src*="//googleads.g.doubleclick.net/"]',
-      'iframe[src*="//pos.baidu.com/"]'
+      'iframe[src*="//pos.baidu.com/"]', 'iframe[src*="//at3.doubanio.com/"]',
+      'iframe[src*="//at4.doubanio.com/"]'
     ].join(',') + '{display:none !important} ' +
+      'body > div:has(> img[alt="弹窗关闭图标"]) {display:none !important} ' +
       '.rec_topics:has(> a[href^="https://erebor.douban.com/"]) {display:none !important}';
     root.appendChild(style);
   }
@@ -58,6 +59,8 @@ const doubanReadingScript = r'''
 
 const doubanAdResourceFilters = [
   r'^https?://erebor\.douban\.com/',
+  r'^https?://at[0-9]+\.doubanio\.com/',
+  r'^https?://(pos\.baidu\.com|cpro\.baidustatic\.com|eclick\.baidu\.com)/',
   r'^https?://([^/]+\.)?douban\.com/view/dale-online/',
   r'^https?://([^/]+\.)?doubanio\.com/.*[/]js/ad\.',
 ];
