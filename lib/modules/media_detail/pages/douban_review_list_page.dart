@@ -256,7 +256,10 @@ class DoubanReviewListPage extends GetWidget<DoubanReviewListController> {
           createTime: review.createTime,
           usefulCount: review.usefulCount ?? 0,
           commentsCount: review.commentsCount ?? 0,
-          onTap: () => DoubanEntryPage.review(review).open(context),
+          onTap: () => DoubanEntryPage.review(
+            review,
+            subjectId: args.doubanId,
+          ).open(context),
         );
       },
     );

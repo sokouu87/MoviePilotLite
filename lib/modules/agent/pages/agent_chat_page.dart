@@ -324,6 +324,82 @@ class _ChatPaneState extends State<_ChatPane> {
   late final AgentController _controller;
   Worker? _messagesWorker;
 
+  Future<void> _showModelSettings() async {
+    final hadFocus = widget.focusNode.hasFocus;
+    widget.focusNode.unfocus();
+    final openCommands = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Obx(() {
+          final model = _controller.selectedModel.value;
+          final thinking = _controller.selectedThinkingLevel.value;
+          final levels = model?.thinkingLevels ?? const <String>[];
+          final models = <AgentModelChoice?>[null, ..._controller.modelChoices];
+          final theme = Theme.of(sheetContext);
+          return ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            children: [
+              Text('模型', style: theme.textTheme.titleSmall),
+              for (final choice in models)
+                ListTile(
+                  title: Text(choice?.label ?? '服务器默认'),
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  selected: choice?.id == model?.id,
+                  trailing: choice?.id == model?.id
+                      ? const Icon(CupertinoIcons.check_mark, size: 16)
+                      : null,
+                  onTap: () {
+                    if (choice?.id != model?.id) {
+                      _controller.selectModel(choice);
+                    }
+                  },
+                ),
+              const Divider(),
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 8),
+                child: Text('思考程度', style: theme.textTheme.titleSmall),
+              ),
+              if (levels.isEmpty)
+                const Text('由服务器决定')
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final level in levels)
+                      ChoiceChip(
+                        label: Text(_thinkingLabel(level)),
+                        selected: thinking == level,
+                        onSelected: (_) =>
+                            _controller.selectedThinkingLevel.value = level,
+                      ),
+                  ],
+                ),
+              const Divider(),
+              ListTile(
+                title: const Text('快捷命令'),
+                dense: true,
+                leading: const Icon(CupertinoIcons.command, size: 18),
+                onTap: () => Navigator.of(sheetContext).pop(true),
+              ),
+            ],
+          );
+        }),
+      ),
+    );
+    if (!mounted) return;
+    if (openCommands == true) await _showCommandsSheet();
+    if (mounted && hadFocus && _controller.canSend) {
+      widget.focusNode.requestFocus();
+    }
+  }
+
   /// GET /api/v1/message/agent/commands 命令面板（点击插入到输入框）。
   Future<void> _showCommandsSheet() async {
     ToastUtil.loading(message: '正在获取命令…');
@@ -574,100 +650,31 @@ class _ChatPaneState extends State<_ChatPane> {
               ],
             ),
           ),
-          Obx(() {
-            final choices = _controller.modelChoices;
-            final model = _controller.selectedModel.value;
-            final thinkingLevel = _controller.selectedThinkingLevel.value;
-            final enabled = _controller.canSend;
-            return Column(
-              children: [
-                if (choices.isNotEmpty)
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(start: 14),
-                      child: Wrap(
-                        spacing: 8,
-                        children: [
-                          PopupMenuButton<String>(
-                            enabled: enabled,
-                            tooltip: '选择模型',
-                            initialValue: model?.id ?? '',
-                            onSelected: (id) => _controller.selectModel(
-                              id.isEmpty
-                                  ? null
-                                  : choices.firstWhereOrNull(
-                                      (choice) => choice.id == id,
-                                    ),
-                            ),
-                            itemBuilder: (_) => [
-                              const PopupMenuItem(
-                                value: '',
-                                child: Text('服务器默认'),
-                              ),
-                              for (final choice in choices)
-                                PopupMenuItem(
-                                  value: choice.id,
-                                  child: Text(choice.label),
-                                ),
-                            ],
-                            child: _ComposerMenuLabel(
-                              text: model?.label ?? '服务器默认',
-                              icon: CupertinoIcons.sparkles,
-                            ),
-                          ),
-                          PopupMenuButton<String>(
-                            enabled:
-                                enabled &&
-                                (model?.thinkingLevels.length ?? 0) > 1,
-                            tooltip: '选择思考程度',
-                            initialValue: thinkingLevel,
-                            onSelected: (level) =>
-                                _controller.selectedThinkingLevel.value = level,
-                            itemBuilder: (_) => [
-                              for (final level
-                                  in model?.thinkingLevels ?? const <String>[])
-                                PopupMenuItem(
-                                  value: level,
-                                  child: Text(_thinkingLabel(level)),
-                                ),
-                            ],
-                            child: _ComposerMenuLabel(
-                              text: '思考 · ${_thinkingLabel(thinkingLevel)}',
-                              icon: CupertinoIcons.slider_horizontal_3,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                AgentInputBar(
-                  controller: widget.controller,
-                  focusNode: widget.focusNode,
-                  enabled: _controller.canSend,
-                  hasAttachments: _controller.pendingAttachments.isNotEmpty,
-                  onSend: () {
-                    if (!_controller.canSend) return;
-                    final text = widget.controller.text;
-                    unawaited(_controller.sendMessage(text));
-                    widget.controller.clear();
-                  },
-                  onCommandsTap: _controller.canSend
-                      ? _showCommandsSheet
-                      : null,
-                  onAttachTap:
-                      _controller.canSend && _controller.supportsAttachments
-                      ? _pickAndUploadAttachment
-                      : null,
-                  onStopTap:
-                      _controller.isSending.value &&
-                          !_controller.isStopping.value
-                      ? _stopActiveSession
-                      : null,
-                ),
-              ],
-            );
-          }),
+          Obx(
+            () => AgentInputBar(
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              enabled: _controller.canSend,
+              hasAttachments: _controller.pendingAttachments.isNotEmpty,
+              onSend: () {
+                if (!_controller.canSend) return;
+                final text = widget.controller.text;
+                unawaited(_controller.sendMessage(text));
+                widget.controller.clear();
+              },
+              onModelSettingsTap: _controller.canSend
+                  ? _showModelSettings
+                  : null,
+              onAttachTap:
+                  _controller.canSend && _controller.supportsAttachments
+                  ? _pickAndUploadAttachment
+                  : null,
+              onStopTap:
+                  _controller.isSending.value && !_controller.isStopping.value
+                  ? _stopActiveSession
+                  : null,
+            ),
+          ),
         ],
       ),
     );
@@ -696,28 +703,6 @@ String _thinkingLabel(String level) => switch (level) {
   'max' => '最高',
   _ => '自动',
 };
-
-class _ComposerMenuLabel extends StatelessWidget {
-  const _ComposerMenuLabel({required this.text, required this.icon});
-
-  final String text;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 14),
-        const SizedBox(width: 6),
-        Text(text, style: Theme.of(context).textTheme.labelMedium),
-        const SizedBox(width: 4),
-        const Icon(CupertinoIcons.chevron_down, size: 10),
-      ],
-    ),
-  );
-}
 
 class _EmptyChat extends StatelessWidget {
   const _EmptyChat();

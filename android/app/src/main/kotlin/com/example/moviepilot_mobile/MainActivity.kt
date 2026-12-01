@@ -15,9 +15,12 @@ import com.example.moviepilot_mobile.widget.SubscribeCalendarRefreshScheduler
 import com.example.moviepilot_mobile.widget.SubscribeCalendarWidgetRenderer
 import com.example.moviepilot_mobile.widget.WidgetSessionStore
 import androidx.core.content.FileProvider
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
 import java.io.File
 
 class MainActivity : FlutterActivity() {
@@ -30,6 +33,25 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "org.moviepilot/douban_reading"
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "install") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val viewId = call.argument<Number>("viewId")?.toLong()
+            val script = call.argument<String>("script")
+            val origins = call.argument<List<String>>("origins")?.toSet()
+            if (viewId != null && script != null && !origins.isNullOrEmpty() &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            ) {
+                val view = WebViewFlutterAndroidExternalApi.getWebView(flutterEngine, viewId)
+                if (view != null) WebViewCompat.addDocumentStartJavaScript(view, script, origins)
+            }
+            result.success(null)
+        }
         // ── 内嵌播放器(lanplayer_player)原生插件 ──
         // ExoPlayer + FFmpeg 音频扩展(视频渲染/音频软解兜底)
         flutterEngine.plugins.add(ExoFFmpegPlugin())

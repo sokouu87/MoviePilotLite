@@ -9,7 +9,7 @@ class AgentInputBar extends StatelessWidget {
     required this.onSend,
     this.focusNode,
     this.hasAttachments = false,
-    this.onCommandsTap,
+    this.onModelSettingsTap,
     this.onAttachTap,
     this.onStopTap,
   });
@@ -19,7 +19,7 @@ class AgentInputBar extends StatelessWidget {
   final bool enabled;
   final bool hasAttachments;
   final VoidCallback onSend;
-  final VoidCallback? onCommandsTap;
+  final VoidCallback? onModelSettingsTap;
   final VoidCallback? onAttachTap;
   final VoidCallback? onStopTap;
 
@@ -108,80 +108,47 @@ class AgentInputBar extends StatelessWidget {
                             ),
                           ),
                         )
-                      else if (onCommandsTap != null ||
-                          onAttachTap != null) ...[
-                        if (onCommandsTap != null)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: 5,
-                              bottom: 5,
-                              right: 6,
-                            ),
-                            child: GestureDetector(
-                              onTap: onCommandsTap,
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: const BoxDecoration(
-                                  color: Colors.transparent,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  CupertinoIcons.command,
-                                  color: colorScheme.onSurfaceVariant,
-                                  size: 18,
-                                ),
+                      else if (onAttachTap != null)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: 5,
+                            bottom: 5,
+                            right: 6,
+                          ),
+                          child: GestureDetector(
+                            onTap: onAttachTap,
+                            child: Container(
+                              width: 34,
+                              height: 34,
+                              decoration: const BoxDecoration(
+                                color: Colors.transparent,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                CupertinoIcons.paperclip,
+                                color: colorScheme.onSurfaceVariant,
+                                size: 18,
                               ),
                             ),
-                          ),
-                        if (onAttachTap != null)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: 5,
-                              bottom: 5,
-                              right: 6,
-                            ),
-                            child: GestureDetector(
-                              onTap: onAttachTap,
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: const BoxDecoration(
-                                  color: Colors.transparent,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  CupertinoIcons.paperclip,
-                                  color: colorScheme.onSurfaceVariant,
-                                  size: 18,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                      Padding(
-                        padding: const EdgeInsets.only(top: 5, bottom: 5),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: canSend
-                                ? colorScheme.primary.withValues(alpha: 0.12)
-                                : colorScheme.surfaceContainerHighest
-                                      .withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(
-                            CupertinoIcons.text_bubble,
-                            color: canSend
-                                ? colorScheme.primary
-                                : colorScheme.onSurfaceVariant,
-                            size: 18,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 9),
+                      if (onModelSettingsTap != null)
+                        IconButton(
+                          tooltip: '模型与思考',
+                          onPressed: onModelSettingsTap,
+                          icon: const Icon(CupertinoIcons.slider_horizontal_3),
+                          iconSize: 19,
+                          color: colorScheme.onSurfaceVariant,
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(44, 44),
+                            backgroundColor:
+                                colorScheme.surfaceContainerHighest,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Semantics(
                           label: '消息输入框',

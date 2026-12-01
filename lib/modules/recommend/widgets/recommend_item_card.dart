@@ -12,6 +12,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
     required this.item,
     this.onTap,
     this.onHide,
+    this.nativeContextMenu = false,
     this.compact = false,
     this.cardRadius = 10,
     this.cardWidth = 150,
@@ -30,6 +31,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
        isPlaceholder = true,
        onTap = null,
        onHide = null,
+       nativeContextMenu = false,
        inLibrary = false,
        showPosterStatus = false;
 
@@ -39,6 +41,7 @@ class RecommendItemCard extends GetView<SubscribeService> {
   final bool isPlaceholder;
   final VoidCallback? onTap;
   final VoidCallback? onHide;
+  final bool nativeContextMenu;
   final double cardWidth;
   final double? cardHeight;
   final bool inLibrary;
@@ -62,6 +65,9 @@ class RecommendItemCard extends GetView<SubscribeService> {
         return RecommendItemBaseCard(
           item: item,
           onHide: onHide,
+          nativeContextMenu: nativeContextMenu,
+          onPreviewTap: onTap,
+          previewRadius: cardRadius,
           child: GestureDetector(
             onTap: onTap,
             child: _buildContent(size.width, size.height),

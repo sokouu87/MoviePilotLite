@@ -7,6 +7,10 @@ import 'package:moviepilot_mobile/modules/media_detail/pages/douban_comment_list
 import 'package:moviepilot_mobile/modules/media_detail/widgets/douban_list_item.dart';
 import 'package:moviepilot_mobile/theme/app_theme.dart';
 import 'package:flutter/cupertino.dart';
+// ignore: depend_on_referenced_packages
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+
+import 'douban_web_fixture.dart';
 
 class CommentService extends GetxService implements MediaDetailService {
   final starts = <int>[];
@@ -62,6 +66,8 @@ void main() {
   });
   testWidgets('短评列表复用预览并可重试加载更多', (tester) async {
     final service = CommentService();
+    final web = DoubanWebFixture();
+    WebViewPlatform.instance = web;
     Get.put<MediaDetailService>(service);
     await tester.pumpWidget(
       GetMaterialApp(
@@ -99,9 +105,15 @@ void main() {
     expect(service.starts, isEmpty);
     await tester.tap(find.text('第一条短评'));
     await tester.pumpAndSettle();
-    expect(find.text('这条短评暂无原文链接。'), findsOneWidget);
-    expect(find.text('打开豆瓣短评列表'), findsOneWidget);
-    expect(find.text('在豆瓣打开原文'), findsNothing);
+    final comments = Uri.https('m.douban.com', '/movie/subject/123/comments');
+    expect(web.visited, [comments]);
+    await tester.tap(find.text('登录豆瓣'));
+    await tester.pumpAndSettle();
+    expect(web.visited.last.host, 'accounts.douban.com');
+    expect(web.visited.last.queryParameters['redir'], comments.toString());
+    await tester.tap(find.text('返回评论'));
+    await tester.pumpAndSettle();
+    expect(web.visited.last, comments);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('查看更多短评 · 共 2'));

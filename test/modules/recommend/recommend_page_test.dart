@@ -667,6 +667,11 @@ void main() {
     expect(find.text('已订阅作品'), findsNothing);
     expect(find.text('低分作品'), findsNothing);
     expect(find.text('缺评分作品'), findsNothing);
+    await tester.longPress(find.text('第二页合格作品').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('从浏览推荐中删除').hitTestable(), findsOneWidget);
+    expect(find.text('已入库作品', skipOffstage: false), findsNothing);
+    expect(find.text('已订阅作品', skipOffstage: false), findsNothing);
   });
 
   testWidgets(

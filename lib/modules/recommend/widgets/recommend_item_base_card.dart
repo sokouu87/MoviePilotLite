@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:moviepilot_mobile/modules/recommend/controllers/recommend_api_item_ext.dart';
 import 'package:moviepilot_mobile/modules/recommend/models/recommend_api_item.dart';
+import 'package:moviepilot_mobile/modules/recommend/widgets/native_poster_context_menu.dart';
 import 'package:moviepilot_mobile/modules/search/pages/search_mid_sheet.dart';
 import 'package:moviepilot_mobile/modules/subscribe/controllers/subscribe_service.dart';
 import 'package:moviepilot_mobile/modules/subscribe/models/subscribe_lookup.dart';
@@ -17,29 +21,65 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
     required this.child,
     this.enableContextMenu = true,
     this.onHide,
+    this.nativeContextMenu = false,
+    this.onPreviewTap,
+    this.previewRadius = 14,
   });
 
   final RecommendApiItem? item;
   final Widget child;
   final bool enableContextMenu;
   final VoidCallback? onHide;
+  final bool nativeContextMenu;
+  final VoidCallback? onPreviewTap;
+  final double previewRadius;
 
   @override
   Widget build(BuildContext context) {
     if (item == null || !enableContextMenu) return child;
-    return Material(
-      color: Colors.transparent,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onLongPress: () => _showActions(context, null),
-        onSecondaryTapDown: (details) =>
-            _showActions(context, details.globalPosition),
-        child: child,
-      ),
+    final content = Material(color: Colors.transparent, child: child);
+    if (nativeContextMenu &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      return NativePosterContextMenu(
+        menu: () => _nativeData(context),
+        onFallback: (position) => _showActions(context, position),
+        radius: previewRadius,
+        child: content,
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: () => _showActions(context, null),
+      onSecondaryTapDown: (details) =>
+          _showActions(context, details.globalPosition),
+      child: content,
     );
   }
 
-  Future<void> _showActions(BuildContext context, Offset? pointer) async {
+  NativePosterMenuData _nativeData(BuildContext context) {
+    final actions = _menuActions(context);
+    return (
+      title: item?.title ?? '',
+      actions: [
+        for (final action in actions.labels.entries)
+          {
+            'id': action.key.name,
+            'title': action.value.title,
+            'symbol': action.value.symbol,
+            'destructive': action.key == _PosterAction.hide,
+          },
+      ],
+      select: (name) {
+        final action = _PosterAction.values.firstWhereOrNull(
+          (e) => e.name == name,
+        );
+        if (action != null) unawaited(actions.select(action));
+      },
+    );
+  }
+
+  _PosterMenuActions _menuActions(BuildContext context) {
     final app = Get.find<AppService>();
     final revision = app.recommendSessionRevision.value;
     final subscription = item!.subscription;
@@ -47,6 +87,54 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
         ? controller.subscribeStatusRx(subscription).value
         : null;
     final isSubscribed = subscribeItem?.id != null;
+    return (
+      labels: {
+        if (app.canSubscribe)
+          _PosterAction.subscribe: (
+            title: isSubscribed ? '取消订阅' : '订阅',
+            symbol: isSubscribed ? 'heart.fill' : 'heart',
+            icon: isSubscribed
+                ? CupertinoIcons.heart_fill
+                : CupertinoIcons.heart,
+          ),
+        if (app.canSearch)
+          _PosterAction.search: (
+            title: '搜索',
+            symbol: 'magnifyingglass',
+            icon: CupertinoIcons.search,
+          ),
+        if (onHide != null)
+          _PosterAction.hide: (
+            title: '从浏览推荐中删除',
+            symbol: 'eye.slash',
+            icon: CupertinoIcons.eye_slash,
+          ),
+      },
+      select: (action) async {
+        if (!context.mounted ||
+            revision != app.recommendSessionRevision.value) {
+          return;
+        }
+        switch (action) {
+          case _PosterAction.subscribe:
+            await _toggleSubscription(
+              subscription,
+              isSubscribed,
+              subscribeItem,
+            );
+          case _PosterAction.search:
+            await _openSearch();
+          case _PosterAction.hide:
+            onHide?.call();
+          case _PosterAction.open:
+            onPreviewTap?.call();
+        }
+      },
+    );
+  }
+
+  Future<void> _showActions(BuildContext context, Offset? pointer) async {
+    final menu = _menuActions(context);
     final colors = Theme.of(context).colorScheme;
     final sources = _sourceDisplays;
     final overview = item!.overview?.trim() ?? '';
@@ -92,26 +180,12 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
             ),
           ),
         ),
-      if (app.canSubscribe)
+      for (final action in menu.labels.entries)
         _action(
-          _PosterAction.subscribe,
-          isSubscribed ? '取消订阅' : '订阅',
-          isSubscribed ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-          colors.onSurface,
-        ),
-      if (app.canSearch)
-        _action(
-          _PosterAction.search,
-          '搜索',
-          CupertinoIcons.search,
-          colors.onSurface,
-        ),
-      if (onHide != null)
-        _action(
-          _PosterAction.hide,
-          '从浏览推荐中删除',
-          CupertinoIcons.eye_slash,
-          colors.error,
+          action.key,
+          action.value.title,
+          action.value.icon,
+          action.key == _PosterAction.hide ? colors.error : colors.onSurface,
         ),
     ];
     if (entries.isEmpty) return;
@@ -146,19 +220,7 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
             ),
       items: entries,
     );
-    if (!context.mounted || revision != app.recommendSessionRevision.value) {
-      return;
-    }
-    switch (action) {
-      case _PosterAction.subscribe:
-        await _toggleSubscription(subscription, isSubscribed, subscribeItem);
-      case _PosterAction.search:
-        await _openSearch();
-      case _PosterAction.hide:
-        onHide?.call();
-      case null:
-        break;
-    }
+    if (action != null) await menu.select(action);
   }
 
   PopupMenuItem<_PosterAction> _action(
@@ -295,7 +357,12 @@ class RecommendItemBaseCard extends GetView<SubscribeService> {
   }
 }
 
-enum _PosterAction { subscribe, search, hide }
+enum _PosterAction { subscribe, search, hide, open }
+
+typedef _PosterMenuActions = ({
+  Map<_PosterAction, ({String title, String symbol, IconData icon})> labels,
+  Future<void> Function(_PosterAction) select,
+});
 
 class _SourceDisplay {
   const _SourceDisplay({required this.label, required this.color});

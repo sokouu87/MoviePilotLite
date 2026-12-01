@@ -1083,7 +1083,10 @@ class MediaDetailPage extends GetWidget<MediaDetailController> {
     final abstract = review.abstract ?? '';
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => DoubanEntryPage.review(review).open(context),
+      onTap: () => DoubanEntryPage.review(
+        review,
+        subjectId: controller.doubanId,
+      ).open(context),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Column(

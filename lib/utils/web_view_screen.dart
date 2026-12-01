@@ -1,20 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:moviepilot_mobile/utils/douban_web_rules.dart';
 import 'package:moviepilot_mobile/utils/open_url.dart';
 import 'package:moviepilot_mobile/utils/toast_util.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
-
-bool isDoubanWebUri(Uri uri) =>
-    uri.scheme == 'https' &&
-    uri.userInfo.isEmpty &&
-    uri.port == 443 &&
-    (uri.host == 'douban.com' || uri.host.endsWith('.douban.com'));
 
 /// WebView 页面，支持设置 Cookie
 class WebViewScreen extends StatefulWidget {
@@ -40,6 +36,7 @@ class _WebViewScreenState extends State<WebViewScreen> {
   bool _canGoBack = false;
   bool _canGoForward = false;
   String _currentUrl = '';
+  Uri? _doubanReturnUrl;
 
   // 点击事件回调
   void Function(String tagName, String? href, Map<String, dynamic>? data)?
@@ -72,6 +69,12 @@ class _WebViewScreenState extends State<WebViewScreen> {
         NavigationDelegate(
           onPageStarted: (String url) {
             if (!mounted) return;
+            if (widget.doubanReading) {
+              final uri = Uri.tryParse(url);
+              if (uri != null && isDoubanReadingPage(uri)) {
+                _doubanReturnUrl = uri;
+              }
+            }
             // 尽早更新 URL（页面开始加载时）
             setState(() {
               _currentUrl = url;
@@ -113,10 +116,11 @@ class _WebViewScreenState extends State<WebViewScreen> {
           onNavigationRequest: (NavigationRequest request) {
             if (widget.doubanReading) {
               final destination = Uri.tryParse(request.url);
-              if (request.isMainFrame &&
-                  (destination == null ||
-                      destination.scheme != 'https' ||
-                      destination.userInfo.isNotEmpty)) {
+              if (destination == null ||
+                  isDoubanAdNavigation(destination) ||
+                  (request.isMainFrame &&
+                      (destination.scheme != 'https' ||
+                          destination.userInfo.isNotEmpty))) {
                 return NavigationDecision.prevent;
               }
               return NavigationDecision.navigate;
@@ -162,34 +166,63 @@ class _WebViewScreenState extends State<WebViewScreen> {
       );
     }
 
+    if (widget.doubanReading) await _installDoubanReadingRules(controller);
+    if (!mounted) return;
     // 加载 URL
     final uri = Uri.parse(widget.url);
     await controller.loadRequest(uri);
   }
 
-  Future<void> _styleDoubanArticle(WebViewController controller) async {
+  Future<void> _installDoubanReadingRules(WebViewController controller) async {
+    final identifier = switch (controller.platform) {
+      WebKitWebViewController platform => platform.webViewIdentifier,
+      AndroidWebViewController platform => platform.webViewIdentifier,
+      _ => null,
+    };
+    if (identifier == null) return;
     try {
-      await controller.runJavaScript(r'''
-        (() => {
-          if (location.protocol !== 'https:' ||
-              !['movie.douban.com', 'm.douban.com'].includes(location.hostname) ||
-              !/^\/(?:movie\/)?(?:subject|review)\/[1-9]\d*(?:\/|$)/.test(location.pathname) ||
-              document.getElementById('mplite-douban-reading')) return;
-          const style = document.createElement('style');
-          style.id = 'mplite-douban-reading';
-          style.textContent = '.open-app-banner, .app-download-banner, ' +
-            '#TalionNav .download-app, #dale_movie_subject_top_icon, ' +
-            '#dale_movie_review_top_right { display: none !important; }';
-          document.head.appendChild(style);
-        })();
-      ''');
-    } catch (_) {
-      // 页面可能已导航，原始网页仍可继续显示。
+      await const MethodChannel(
+        'org.moviepilot/douban_reading',
+      ).invokeMethod<void>('install', {
+        'viewId': identifier,
+        'script': doubanReadingScript,
+        'origins': [for (final host in doubanReadingHosts) 'https://$host'],
+        if (controller.platform is WebKitWebViewController)
+          'blockRules': jsonEncode([
+            for (final pattern in doubanAdResourceFilters)
+              {
+                'trigger': {
+                  'url-filter': pattern,
+                  'if-top-url': [r'^https://(movie\.|m\.|www\.)?douban\.com/'],
+                },
+                'action': {'type': 'block'},
+              },
+          ]),
+      });
+    } on PlatformException {
+      // 旧 WebView 仍会在加载完成后应用相同的页面规则。
+    } on MissingPluginException {
+      // 旧插件或组件测试使用加载完成后的规则。
     }
   }
 
+  Future<void> _styleDoubanArticle(WebViewController controller) async {
+    try {
+      await controller.runJavaScript(doubanReadingScript);
+    } catch (_) {
+      // 页面可能已导航。
+    }
+  }
+
+  Uri get _doubanArticle => _doubanReturnUrl ?? Uri.parse(widget.url);
+
+  bool get _onDoubanAccount =>
+      Uri.tryParse(_currentUrl)?.host == 'accounts.douban.com';
+
   Future<void> _openDoubanLogin() => _controller.loadRequest(
-    Uri.https('accounts.douban.com', '/passport/login', {'redir': widget.url}),
+    Uri.https('accounts.douban.com', '/passport/login', {
+      'redir': _doubanArticle.toString(),
+    }),
   );
 
   /// 使用 WebViewCookieManager 设置 Cookie（主要方式）
@@ -649,19 +682,13 @@ class _WebViewScreenState extends State<WebViewScreen> {
                       tooltip: _isLoading ? '停止加载' : '刷新',
                       onTap: _reloadOrStop,
                     ),
-                    _buildToolbarIcon(
-                      context,
-                      icon: widget.doubanReading
-                          ? CupertinoIcons.person_crop_circle
-                          : CupertinoIcons.compass,
-                      tooltip: widget.doubanReading ? '登录豆瓣' : '浏览器打开',
-                      enabled:
-                          !widget.doubanReading ||
-                          host != 'accounts.douban.com',
-                      onTap: widget.doubanReading
-                          ? _openDoubanLogin
-                          : _openExternalBrowser,
-                    ),
+                    if (!widget.doubanReading)
+                      _buildToolbarIcon(
+                        context,
+                        icon: CupertinoIcons.compass,
+                        tooltip: '浏览器打开',
+                        onTap: _openExternalBrowser,
+                      ),
                   ],
                 ),
               ],
@@ -679,12 +706,18 @@ class _WebViewScreenState extends State<WebViewScreen> {
     if (widget.doubanReading) {
       return Scaffold(
         appBar: AppBar(
-          title: const Text('豆瓣'),
+          title: const Text('豆瓣评论'),
           actions: [
-            IconButton(
-              tooltip: '回到豆瓣内容',
-              onPressed: () => _controller.loadRequest(Uri.parse(widget.url)),
-              icon: const Icon(Icons.article_outlined),
+            TextButton.icon(
+              onPressed: _onDoubanAccount
+                  ? () => _controller.loadRequest(_doubanArticle)
+                  : _openDoubanLogin,
+              icon: Icon(
+                _onDoubanAccount
+                    ? CupertinoIcons.arrow_turn_up_left
+                    : CupertinoIcons.person_crop_circle,
+              ),
+              label: Text(_onDoubanAccount ? '返回评论' : '登录豆瓣'),
             ),
           ],
         ),

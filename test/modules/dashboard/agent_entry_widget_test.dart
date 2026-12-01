@@ -143,6 +143,30 @@ void main() {
     expect(find.text('Agent 对话'), findsOneWidget);
     expect(find.byTooltip('返回'), findsNothing);
 
+    final controller = Get.find<AgentController>();
+    controller.modelChoices.assignAll(const [
+      AgentModelChoice(
+        id: 'test-sol',
+        label: '测试模型',
+        thinkingLevels: ['auto', 'high'],
+      ),
+    ]);
+    expect(find.byIcon(CupertinoIcons.text_bubble), findsNothing);
+    expect(find.text('测试模型'), findsNothing);
+    await tester.tap(find.byTooltip('模型与思考'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试模型'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('高'));
+    await tester.pumpAndSettle();
+    expect(controller.selectedModel.value?.id, 'test-sol');
+    expect(controller.selectedThinkingLevel.value, 'high');
+    expect(find.text('快捷命令'), findsOneWidget);
+    await tester.tap(find.text('服务器默认'));
+    Navigator.of(tester.element(find.text('思考程度'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('思考程度'), findsNothing);
+
     final input = find.byType(TextField);
     expect(tester.widget<TextField>(input).focusNode!.hasFocus, isTrue);
     expect(tester.testTextInput.isVisible, isTrue);

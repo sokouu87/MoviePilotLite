@@ -60,6 +60,7 @@ class _RecommendPageState extends State<RecommendPage>
   late RecommendFeed _feed;
   RecommendFeedTab? _tab;
   bool _exploreVisited = false;
+  bool _onTab = false;
   bool _visible = false;
 
   ScrollController get _wallController =>
@@ -91,8 +92,8 @@ class _RecommendPageState extends State<RecommendPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _visible =
-        Visibility.of(context) && (ModalRoute.isCurrentOf(context) ?? true);
+    _onTab = Visibility.of(context);
+    _visible = _onTab && (ModalRoute.isCurrentOf(context) ?? true);
     if (_visible) {
       _activateTab(_tab);
     } else {
@@ -424,9 +425,10 @@ class _RecommendPageState extends State<RecommendPage>
         }
       }
       final filter = _feed.browseFilter;
-      final filterByStatus = app.hasRecommendSession && _visible && tab == _tab;
+      final mayLoadStatus = _visible && tab == _tab;
       final service =
-          filterByStatus && (filter.hideLibrary || filter.hideSubscribed)
+          app.hasRecommendSession &&
+              (filter.hideLibrary || filter.hideSubscribed)
           ? Get.find<SubscribeService>()
           : null;
       final items = <RecommendApiItem>[];
@@ -442,7 +444,7 @@ class _RecommendPageState extends State<RecommendPage>
         if (service != null && filter.hideSubscribed) {
           final key = item.subscription;
           if (key.mediaKey.isNotEmpty) {
-            if (_subscriptionRequests.add(key)) {
+            if (mayLoadStatus && _subscriptionRequests.add(key)) {
               service.prefetchSubscribeStatus(key);
             }
             if (service.subscribeStatusRx(key).value?.id != null) continue;
@@ -451,7 +453,7 @@ class _RecommendPageState extends State<RecommendPage>
         if (service != null && filter.hideLibrary) {
           final query = item.posterLibraryQuery;
           if (query != null) {
-            if (!_libraryResults.containsKey(query)) {
+            if (mayLoadStatus && !_libraryResults.containsKey(query)) {
               _libraryResults[query] = null;
               bool isCurrent() =>
                   mounted && app.recommendSessionRevision.value == revision;
@@ -587,7 +589,8 @@ class _RecommendPageState extends State<RecommendPage>
                         return RecommendItemCard(
                           key: ObjectKey(item),
                           item: item,
-                          showPosterStatus: tab == _tab && _visible,
+                          showPosterStatus: tab == _tab && _onTab,
+                          nativeContextMenu: true,
                           cardHeight: cardHeight,
                           cardRadius: 14,
                           onTap: () => _openDetail(item),

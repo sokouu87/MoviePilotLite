@@ -1,8 +1,10 @@
 import Flutter
 import UIKit
 import UserNotifications
+import WebKit
 import WidgetKit
 import os
+import webview_flutter_wkwebview
 
 private enum SharedSessionConfig {
   static let appGroup = "group.com.altman.moviepilot.shared"
@@ -18,6 +20,8 @@ private let appWidgetLog = Logger(subsystem: "com.altman.moviepilot", category: 
   private let widgetRouteChannelName = "org.moviepilot/widget_navigation"
   private var pendingWidgetRoute: String?
   private var widgetRouteChannel: FlutterMethodChannel?
+  private var doubanBlockList: WKContentRuleList?
+  private var posterContextMenu: PosterContextMenu?
   private let sceneLifecycle = MoviePilotSceneLifecycle()
 
   override func application(
@@ -39,6 +43,51 @@ private let appWidgetLog = Logger(subsystem: "com.altman.moviepilot", category: 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    let registry = engineBridge.pluginRegistry
+    if let registrar = registry.registrar(forPlugin: "MoviePilotPosterContextMenu") {
+      posterContextMenu = PosterContextMenu(registrar: registrar)
+    }
+    let readingChannel = FlutterMethodChannel(
+      name: "org.moviepilot/douban_reading", binaryMessenger: messenger
+    )
+    readingChannel.setMethodCallHandler { [weak self, weak registry] call, result in
+      guard call.method == "install" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      guard let self, let registry,
+        let args = call.arguments as? [String: Any],
+        let viewID = args["viewId"] as? NSNumber,
+        let script = args["script"] as? String,
+        let rules = args["blockRules"] as? String,
+        let webView = FWFWebViewFlutterWKWebViewExternalAPI.webView(
+          forIdentifier: viewID.int64Value, withPluginRegistry: registry
+        )
+      else {
+        result(nil)
+        return
+      }
+      let controller = webView.configuration.userContentController
+      controller.addUserScript(WKUserScript(
+        source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true
+      ))
+      if let list = self.doubanBlockList {
+        controller.add(list)
+        result(nil)
+        return
+      }
+      WKContentRuleListStore.default().compileContentRuleList(
+        forIdentifier: "moviepilot-douban-reading-v1", encodedContentRuleList: rules
+      ) { [weak self] list, _ in
+        DispatchQueue.main.async {
+          if let list {
+            self?.doubanBlockList = list
+            controller.add(list)
+          }
+          result(nil)
+        }
+      }
+    }
 
     let appIconChannel = FlutterMethodChannel(
       name: "org.moviepilot/app_icon",
